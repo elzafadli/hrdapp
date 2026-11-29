@@ -3,7 +3,6 @@
 namespace App\Http\Controllers;
 
 use App\Models\Company;
-use App\Models\EmpData;
 use App\Models\LeaveRequestDate;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
@@ -14,7 +13,7 @@ class TimelineController extends Controller
 {
     /**
      * Tampilan utama timeline aktivitas perusahaan & karyawan.
-     * Menampilkan ulang tahun dan cuti/izin/sakit yang sudah di-approve.
+     * Menampilkan cuti/izin/sakit yang sudah di-approve.
      * Lembur dikecualikan sesuai instruksi.
      */
     public function index(Request $request)
@@ -26,7 +25,7 @@ class TimelineController extends Controller
         $employee = $user?->employee;
         $defaultCompany = $employee?->effective_company ?? Company::first();
 
-        // Filter tab: 'all', 'leave', 'birthday'
+        // Filter tab: 'all', 'leave' (cuti), 'permit' (izin), 'sick' (sakit)
         $filterTab = $request->input('tab', 'all');
 
         // Rentang waktu timeline: 45 hari ke belakang hingga 7 hari ke depan
@@ -45,9 +44,17 @@ class TimelineController extends Controller
                 'leaveRequest.specialLeaveType',
                 'leaveRequest.permitType',
             ])
-            ->whereHas('leaveRequest', function ($q) {
-                $q->whereIn('status', ['approved', 'completed'])
-                  ->whereIn('leave_type', ['annual', 'special', 'permit', 'sick']);
+            ->whereHas('leaveRequest', function ($q) use ($filterTab) {
+                $q->whereIn('status', ['approved', 'completed']);
+                if ($filterTab === 'leave' || $filterTab === 'annual') {
+                    $q->whereIn('leave_type', ['annual', 'special']);
+                } elseif ($filterTab === 'permit') {
+                    $q->where('leave_type', 'permit');
+                } elseif ($filterTab === 'sick') {
+                    $q->where('leave_type', 'sick');
+                } else {
+                    $q->whereIn('leave_type', ['annual', 'special', 'permit', 'sick']);
+                }
             })
             ->whereBetween('date', [$startDate->toDateString(), $endDate->toDateString()])
             ->orderByDesc('date')
@@ -149,94 +156,17 @@ class TimelineController extends Controller
             }
         }
 
-        // 2. Ambil data Ulang Tahun Karyawan
-        $birthdayPosts = collect();
-        if (Schema::hasTable('emp_data') && Schema::hasColumn('emp_data', 'birth_date')) {
-            $allEmployees = EmpData::with(['jabatan', 'company', 'project.company'])
-                ->whereNotNull('birth_date')
-                ->get();
-
-            // Cek setiap tanggal dari 45 hari lalu s/d 7 hari ke depan
-            $checkDates = [];
-            for ($d = $endDate->copy(); $d->gte($startDate); $d->subDay()) {
-                $checkDates[] = $d->copy();
-            }
-
-            foreach ($checkDates as $targetDate) {
-                $bdayEmployees = [];
-                foreach ($allEmployees as $emp) {
-                    $bDate = Carbon::parse($emp->birth_date);
-                    if ($bDate->month === $targetDate->month && $bDate->day === $targetDate->day) {
-                        $age = $targetDate->year - $bDate->year;
-                        $badges = [
-                            [
-                                'type' => 'birthday',
-                                'label' => ($targetDate->isToday() ? 'Berulang Tahun Hari Ini' : 'Ulang Tahun'),
-                                'dot_class' => 'bg-rose-500',
-                                'badge_class' => 'bg-rose-50 text-rose-700 border-rose-100',
-                            ]
-                        ];
-                        if ($age > 0) {
-                            $badges[] = [
-                                'type' => 'age',
-                                'label' => "Ulang Tahun ke-{$age}",
-                                'dot_class' => 'bg-amber-500',
-                                'badge_class' => 'bg-amber-50 text-amber-700 border-amber-100',
-                            ];
-                        }
-
-                        $bdayEmployees[] = [
-                            'employee' => $emp,
-                            'name' => $emp->name,
-                            'initials' => $this->getInitials($emp->name),
-                            'avatar_color' => $this->getAvatarColorClass($emp->name),
-                            'photo' => $emp->photo_url ?? null,
-                            'jabatan' => $emp->jabatan?->jabatan ?? 'Karyawan',
-                            'company' => $emp->effective_company ?? $defaultCompany,
-                            'badges' => $badges,
-                            'is_today' => $targetDate->isToday(),
-                        ];
-                    }
-                }
-
-                if (!empty($bdayEmployees)) {
-                    $postCompany = $bdayEmployees[0]['company'] ?? $defaultCompany;
-                    $birthdayPosts->push([
-                        'type' => 'birthday',
-                        'date' => $targetDate,
-                        'date_key' => $targetDate->format('Y-m-d'),
-                        'is_today' => $targetDate->isToday(),
-                        'relative_time' => $this->formatRelativeTime($targetDate),
-                        'company' => $postCompany,
-                        'employees' => $bdayEmployees,
-                        'count' => count($bdayEmployees),
-                    ]);
-                }
-            }
-        }
-
-        // Gabungkan berdasarkan filter yang dipilih
-        if ($filterTab === 'leave') {
-            $feed = $leavePosts;
-        } elseif ($filterTab === 'birthday') {
-            $feed = $birthdayPosts;
-        } else {
-            $feed = $leavePosts->concat($birthdayPosts)->sortByDesc(function ($item) {
-                return $item['date']->timestamp;
-            })->values();
-        }
+        $feed = $leavePosts->values();
 
         // Hitung statistik ringkas untuk header / widget
         $todayLeaveCount = $leavePosts->where('is_today', true)->sum('count');
-        $todayBdayCount = $birthdayPosts->where('is_today', true)->sum('count');
 
         return view('timeline.index', compact(
             'feed',
             'filterTab',
             'defaultCompany',
             'employee',
-            'todayLeaveCount',
-            'todayBdayCount'
+            'todayLeaveCount'
         ));
     }
 

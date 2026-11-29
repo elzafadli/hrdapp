@@ -53,6 +53,9 @@ Route::middleware('auth')->group(function () {
         Route::get('employee-attendance/export', [\App\Http\Controllers\EmployeeAttendanceController::class, 'export'])->name('employee-attendance.export');
         Route::post('employee-attendance/import', [\App\Http\Controllers\EmployeeAttendanceController::class, 'import'])->name('employee-attendance.import');
         Route::get('employee-attendance', [\App\Http\Controllers\EmployeeAttendanceController::class, 'index'])->name('employee-attendance.index');
+        Route::post('employee-attendance/tolerance', [\App\Http\Controllers\EmployeeAttendanceController::class, 'storeTolerance'])->name('employee-attendance.tolerance.store');
+        Route::post('employee-attendance/reprocess', [\App\Http\Controllers\EmployeeAttendanceController::class, 'reprocessTolerance'])->name('employee-attendance.reprocess');
+        Route::delete('employee-attendance/tolerance/{tolerance}', [\App\Http\Controllers\EmployeeAttendanceController::class, 'destroyTolerance'])->name('employee-attendance.tolerance.destroy');
         Route::get('employee-attendance/{employee}/detail', [\App\Http\Controllers\EmployeeAttendanceController::class, 'getLateDetail'])->name('employee-attendance.detail');
 
         Route::get('/payroll-results/detail', [\App\Http\Controllers\PayrollResultController::class, 'show'])->name('payroll-results.show');

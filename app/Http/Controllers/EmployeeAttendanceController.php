@@ -3,10 +3,13 @@
 namespace App\Http\Controllers;
 
 use App\Models\Attendance;
+use App\Models\AttendanceTolerance;
+use App\Models\Company;
 use App\Models\EmpData;
 use App\Models\Holiday;
 use App\Models\LeaveRequest;
 use App\Models\LeaveRequestDate;
+use App\Models\Project;
 use App\Models\WorkSchedule;
 use Carbon\Carbon;
 use Carbon\CarbonPeriod;
@@ -27,13 +30,202 @@ class EmployeeAttendanceController extends Controller
     {
         $data = $this->buildRecapData($request, true);
 
+        $todayStr = Carbon::today()->toDateString();
+        $companies = Schema::hasTable('companies') ? Company::orderBy('name')->get() : collect();
+        $projects = Schema::hasTable('projects') ? Project::orderBy('name')->get() : collect();
+
+        $activeTolerances = collect();
+        $todayTolerance = null;
+        if (Schema::hasTable('attendance_tolerances')) {
+            $activeTolerances = AttendanceTolerance::with(['company', 'project', 'creator'])
+                ->whereBetween('date', [$data['startDateStr'], $data['endDateStr']])
+                ->orderBy('date', 'desc')
+                ->get();
+
+            $todayTolerance = AttendanceTolerance::where('date', $todayStr)->where('is_active', true)->first();
+        }
+
         return view('employee_attendance.index', [
-            'employees'    => $data['employees'],
-            'recapData'    => $data['recapData'],
-            'startDateStr' => $data['startDateStr'],
-            'endDateStr'   => $data['endDateStr'],
-            'allEmployees' => $data['allEmployees'],
+            'employees'        => $data['employees'],
+            'recapData'        => $data['recapData'],
+            'startDateStr'     => $data['startDateStr'],
+            'endDateStr'       => $data['endDateStr'],
+            'allEmployees'     => $data['allEmployees'],
+            'companies'        => $companies,
+            'projects'         => $projects,
+            'activeTolerances' => $activeTolerances,
+            'todayTolerance'   => $todayTolerance,
+            'todayStr'         => $todayStr,
         ]);
+    }
+
+    /**
+     * Simpan / Perbarui Toleransi Keterlambatan Khusus Harian (misal Hari Ini Hujan, Banjir, Kendala Sistem).
+     */
+    public function storeTolerance(Request $request)
+    {
+        $validated = $request->validate([
+            'date'             => 'required|date',
+            'tolerance_time'   => 'required',
+            'reason'           => 'required|string|max:255',
+            'company_id'       => 'nullable|exists:companies,id',
+            'project_id'       => 'nullable|exists:projects,id',
+            'notes'            => 'nullable|string|max:1000',
+            'auto_recalculate' => 'nullable',
+        ], [
+            'date.required'           => 'Tanggal toleransi wajib dipilih.',
+            'tolerance_time.required' => 'Batas jam toleransi wajib diisi.',
+            'reason.required'         => 'Alasan dispensasi / toleransi wajib diisi.',
+        ]);
+
+        $toleranceTime = $validated['tolerance_time'];
+        if (strlen($toleranceTime) === 5) {
+            $toleranceTime .= ':00';
+        }
+
+        $tolerance = AttendanceTolerance::updateOrCreate(
+            [
+                'date'       => $validated['date'],
+                'company_id' => $validated['company_id'] ?: null,
+                'project_id' => $validated['project_id'] ?: null,
+            ],
+            [
+                'tolerance_time'   => $toleranceTime,
+                'reason'           => $validated['reason'],
+                'notes'            => $validated['notes'] ?? null,
+                'auto_recalculate' => $request->boolean('auto_recalculate', true),
+                'created_by'       => auth()->id(),
+                'is_active'        => true,
+            ]
+        );
+
+        $reprocessedCount = 0;
+        if ($request->boolean('auto_recalculate', true)) {
+            $reprocessedCount = $this->applyToleranceToDate(
+                $tolerance->date->toDateString(),
+                $tolerance->tolerance_time,
+                $tolerance->reason,
+                $tolerance->company_id,
+                $tolerance->project_id
+            );
+        }
+
+        $formattedDate = Carbon::parse($tolerance->date)->translatedFormat('d F Y');
+        $msg = "Kebijakan toleransi keterlambatan untuk tanggal {$formattedDate} berhasil disimpan (Batas: " . substr($tolerance->tolerance_time, 0, 5) . " WIB, Alasan: {$tolerance->reason}).";
+        if ($reprocessedCount > 0) {
+            $msg .= " Sebanyak {$reprocessedCount} presensi karyawan pada tanggal tersebut telah otomatis diproses ulang!";
+        }
+
+        return back()->with('success', $msg);
+    }
+
+    /**
+     * Reproses Ulang Presensi Karyawan untuk Menyesuaikan dengan Toleransi / Dispensasi.
+     * Berguna jika presensi sudah terlanjur tercatat dan toleransi baru diinput belakangan.
+     */
+    public function reprocessTolerance(Request $request)
+    {
+        $date = $request->input('date', Carbon::today()->toDateString());
+        $companyId = $request->filled('company_id') ? (int) $request->input('company_id') : null;
+        $projectId = $request->filled('project_id') ? (int) $request->input('project_id') : null;
+
+        // Cari toleransi spesifik atau toleransi yang berlaku pada tanggal ini
+        $query = AttendanceTolerance::where('date', $date)->where('is_active', true);
+        if ($companyId) {
+            $query->where('company_id', $companyId);
+        }
+        if ($projectId) {
+            $query->where('project_id', $projectId);
+        }
+        $tolerance = $query->first() ?? AttendanceTolerance::getToleranceForDate($date);
+
+        $toleranceTime = $tolerance ? $tolerance->tolerance_time : '08:30:00';
+        $reason = $tolerance ? $tolerance->reason : 'Pemberian Toleransi / Dispensasi';
+
+        $updatedCount = $this->applyToleranceToDate($date, $toleranceTime, $reason, $companyId, $projectId);
+
+        $formattedDate = Carbon::parse($date)->translatedFormat('d F Y');
+        $msg = "Proses ulang presensi tanggal {$formattedDate} berhasil: {$updatedCount} data presensi disinkronkan dengan batas toleransi " . substr($toleranceTime, 0, 5) . " WIB ({$reason}).";
+
+        return back()->with('success', $msg);
+    }
+
+    /**
+     * Batalkan / Hapus Kebijakan Toleransi.
+     */
+    public function destroyTolerance(AttendanceTolerance $tolerance)
+    {
+        $date = $tolerance->date->toDateString();
+        $tolerance->delete();
+
+        return back()->with('success', 'Kebijakan toleransi untuk tanggal ' . Carbon::parse($date)->translatedFormat('d F Y') . ' berhasil dihapus.');
+    }
+
+    /**
+     * Eksekusi penyesuaian status presensi pada tanggal tertentu berdasarkan batas jam toleransi.
+     */
+    protected function applyToleranceToDate(string $date, string $toleranceTime, string $reason, ?int $companyId = null, ?int $projectId = null): int
+    {
+        if (!Schema::hasTable('attendances')) {
+            return 0;
+        }
+
+        if (strlen($toleranceTime) === 5) {
+            $toleranceTime .= ':00';
+        }
+
+        $query = Attendance::where('date', $date)->whereNotNull('check_in_time');
+
+        // Filter berdasarkan company atau project jika ditentukan
+        if ($companyId || $projectId) {
+            $query->whereHas('employee', function ($q) use ($companyId, $projectId) {
+                if ($companyId) {
+                    $q->where('company_id', $companyId);
+                }
+                if ($projectId) {
+                    $q->where('project_id', $projectId);
+                }
+            });
+        }
+
+        $attendances = $query->get();
+        $updatedCount = 0;
+        $dispTag = "[Dispensasi: {$reason} s/d " . substr($toleranceTime, 0, 5) . "]";
+
+        foreach ($attendances as $att) {
+            $checkIn = strlen($att->check_in_time) === 5 ? "{$att->check_in_time}:00" : $att->check_in_time;
+            $changed = false;
+
+            // Karyawan masuk sebelum atau pas batas toleransi
+            if ($checkIn <= $toleranceTime) {
+                if ($att->check_in_status === 'late' || $att->status === 'late') {
+                    $att->check_in_status = 'on_time';
+                    if ($att->status === 'late') {
+                        $att->status = 'present';
+                    }
+                    if (!str_contains($att->check_in_notes ?? '', 'Dispensasi')) {
+                        $att->check_in_notes = trim(($att->check_in_notes ? $att->check_in_notes . ' | ' : '') . $dispTag);
+                    }
+                    $changed = true;
+                }
+            } else {
+                // Karyawan masuk melebihi batas toleransi
+                if ($att->check_in_status === 'on_time') {
+                    $att->check_in_status = 'late';
+                    if ($att->status === 'present') {
+                        $att->status = 'late';
+                    }
+                    $changed = true;
+                }
+            }
+
+            if ($changed) {
+                $att->save();
+                $updatedCount++;
+            }
+        }
+
+        return $updatedCount;
     }
 
     /**
@@ -244,7 +436,7 @@ class EmployeeAttendanceController extends Controller
                 $sheet2->setCellValueExplicit('C' . $curRow2, (string) $late['nid'], \PhpOffice\PhpSpreadsheet\Cell\DataType::TYPE_STRING);
                 $sheet2->setCellValue('D' . $curRow2, $late['tgl_telat']);
                 $sheet2->setCellValue('E' . $curRow2, $late['check_in_time']);
-                $sheet2->setCellValue('F' . $curRow2, '08:30');
+                $sheet2->setCellValue('F' . $curRow2, $late['tolerance_time'] ?? '08:30');
                 $sheet2->setCellValue('G' . $curRow2, $late['izin_cuti'] ?: '-');
                 $sheet2->setCellValue('H' . $curRow2, $statusLabel);
                 $sheet2->setCellValue('I' . $curRow2, $late['notes'] ?: '-');
@@ -644,6 +836,13 @@ class EmployeeAttendanceController extends Controller
         $holidayDates = Holiday::getHolidayDatesBetween($startDate, $endDate);
         $defaultSchedule = WorkSchedule::getDefault();
 
+        $tolerances = collect();
+        if (Schema::hasTable('attendance_tolerances')) {
+            $tolerances = AttendanceTolerance::whereBetween('date', [$startDateStr, $endDateStr])
+                ->where('is_active', true)
+                ->get();
+        }
+
         // 4. Kalkulasi Rekapitulasi per Karyawan
         $recapData = [];
 
@@ -754,9 +953,33 @@ class EmployeeAttendanceController extends Controller
                     $attachmentUrl = $leaveReq->files->first()->url ?? null;
                 }
 
+                // Cek apakah ada toleransi khusus pada tanggal dan karyawan ini
+                $specialTolerance = null;
+                if ($tolerances->isNotEmpty()) {
+                    $dateTols = $tolerances->where('date', $dateStr);
+                    if ($dateTols->isNotEmpty()) {
+                        if (!empty($emp->company_id) && !empty($emp->project_id)) {
+                            $specialTolerance = $dateTols->where('company_id', $emp->company_id)->where('project_id', $emp->project_id)->first();
+                        }
+                        if (!$specialTolerance && !empty($emp->company_id)) {
+                            $specialTolerance = $dateTols->where('company_id', $emp->company_id)->whereNull('project_id')->first();
+                        }
+                        if (!$specialTolerance) {
+                            $specialTolerance = $dateTols->whereNull('company_id')->whereNull('project_id')->first();
+                        }
+                    }
+                }
+
+                $effectiveToleranceTime = $specialTolerance ? substr($specialTolerance->tolerance_time, 0, 5) : '08:30';
+
                 // KONDISI 1: ADA ABSENSI MASUK
                 if ($att && !empty($att->check_in_time)) {
-                    $isLate = ($att->check_in_status === 'late' || $att->status === 'late');
+                    $inHms = substr($att->check_in_time, 0, 5);
+                    if ($specialTolerance) {
+                        $isLate = ($inHms > $effectiveToleranceTime);
+                    } else {
+                        $isLate = ($att->check_in_status === 'late' || $att->status === 'late');
+                    }
 
                     if ($isLate) {
                         if ($hasClarification) {
@@ -782,6 +1005,8 @@ class EmployeeAttendanceController extends Controller
                         'tgl_lengkap'       => $dateCarbon->translatedFormat('l, d/m/Y'),
                         'tgl_raw'           => $dateStr,
                         'is_late'           => $isLate,
+                        'tolerance_time'    => $effectiveToleranceTime,
+                        'tolerance_reason'  => $specialTolerance ? $specialTolerance->reason : null,
                         'type'              => $type,
                         'attendance_type'   => $type,
                         'attendance_status' => $isLate ? 'Terlambat' : 'Tepat Waktu',
@@ -951,9 +1176,34 @@ class EmployeeAttendanceController extends Controller
             ->get()
             ->keyBy(fn($ld) => Carbon::parse($ld->date)->toDateString());
 
+        $tolerances = Schema::hasTable('attendance_tolerances')
+            ? AttendanceTolerance::whereBetween('date', [$startDate, $endDate])->where('is_active', true)->get()
+            : collect();
+
         $details = [];
         foreach ($lateAtts as $late) {
             $dateStr = Carbon::parse($late->date)->toDateString();
+
+            $specialTol = null;
+            if ($tolerances->isNotEmpty()) {
+                $dateTols = $tolerances->where('date', $dateStr);
+                if (!empty($employee->company_id) && !empty($employee->project_id)) {
+                    $specialTol = $dateTols->where('company_id', $employee->company_id)->where('project_id', $employee->project_id)->first();
+                }
+                if (!$specialTol && !empty($employee->company_id)) {
+                    $specialTol = $dateTols->where('company_id', $employee->company_id)->whereNull('project_id')->first();
+                }
+                if (!$specialTol) {
+                    $specialTol = $dateTols->whereNull('company_id')->whereNull('project_id')->first();
+                }
+            }
+            $effectiveTolTime = $specialTol ? substr($specialTol->tolerance_time, 0, 5) : '08:30';
+
+            // Jika ada dispensasi dan jam masuk karyawan sebelum batas dispensasi, maka bukan terlambat
+            if ($specialTol && $late->check_in_time && substr($late->check_in_time, 0, 5) <= $effectiveTolTime) {
+                continue;
+            }
+
             $leaveReq = $empLeaves->get($dateStr)?->leaveRequest;
 
             $hasClarification = $leaveReq !== null;
@@ -1007,6 +1257,8 @@ class EmployeeAttendanceController extends Controller
                 'nid'               => (string) ($employee->nik_karyawan ?: $employee->id),
                 'tgl_telat'         => Carbon::parse($late->date)->format('d/m/Y'),
                 'tgl_raw'           => $dateStr,
+                'tolerance_time'    => $effectiveTolTime,
+                'tolerance_reason'  => $specialTol ? $specialTol->reason : null,
                 'izin_cuti'         => $izinCuti,
                 'status'            => $statusText,
                 'status_badge'      => $statusBadge,

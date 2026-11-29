@@ -3,37 +3,115 @@
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
 
             {{-- Top Header --}}
-            <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
+            <div class="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4 mb-6">
                 <div>
-                    <div class="flex items-center gap-2">
+                    <div class="flex items-center gap-2 flex-wrap">
                         <span class="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-blue-100 text-blue-600">
                             <i class="fa-solid fa-clipboard-user text-base"></i>
                         </span>
                         <h1 class="text-xl font-bold text-gray-900 tracking-tight">Presensi Karyawan</h1>
+                        <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold bg-white border border-gray-200 text-gray-600 shadow-2xs ml-1">
+                            <i class="fa-regular fa-calendar text-blue-600"></i>
+                            <span>{{ \Carbon\Carbon::parse($startDateStr)->format('d M Y') }} - {{ \Carbon\Carbon::parse($endDateStr)->format('d M Y') }}</span>
+                        </span>
                     </div>
                     <p class="text-xs text-gray-500 mt-1">Rekapitulasi kehadiran, keterlambatan, dan monitoring klarifikasi izin / cuti karyawan</p>
                 </div>
-                <div class="flex items-center gap-2 flex-wrap">
-                    <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-white border border-gray-200 text-gray-700 shadow-2xs">
-                        <i class="fa-regular fa-calendar text-blue-600"></i>
-                        <span>{{ \Carbon\Carbon::parse($startDateStr)->format('d M Y') }} - {{ \Carbon\Carbon::parse($endDateStr)->format('d M Y') }}</span>
-                    </span>
 
-                    {{-- Tombol Import Excel --}}
-                    <button type="button" @click="importModalOpen = true"
-                        class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition cursor-pointer">
-                        <i class="fa-solid fa-file-import text-xs"></i>
-                        <span>Import Excel</span>
+                {{-- Action Buttons --}}
+                <div class="flex items-center gap-2 flex-wrap sm:flex-nowrap">
+                    {{-- Tombol Toleransi Terlambat --}}
+                    <button type="button" @click="openNewToleranceModal()"
+                        class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-amber-500 hover:bg-amber-600 text-white shadow-xs transition cursor-pointer shrink-0">
+                        <i class="fa-solid fa-clock text-xs"></i>
+                        <span>Toleransi Terlambat</span>
+                        @if($todayTolerance)
+                            <span class="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] bg-white text-amber-800 font-extrabold leading-none">
+                                {{ substr($todayTolerance->tolerance_time, 0, 5) }}
+                            </span>
+                        @endif
                     </button>
 
-                    {{-- Tombol Export Excel --}}
-                    <a href="{{ route('employee-attendance.export', request()->query()) }}"
-                        class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold bg-white hover:bg-slate-50 text-slate-700 border border-gray-300 shadow-2xs transition">
-                        <i class="fa-solid fa-file-excel text-emerald-600 text-sm"></i>
-                        <span>Export Excel</span>
-                    </a>
+                    {{-- Tombol Reproses Presensi --}}
+                    <button type="button" @click="openReprocessModal()"
+                        class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs transition cursor-pointer shrink-0"
+                        title="Reproses presensi karyawan yang sudah terlanjur tercatat agar disinkronkan dengan toleransi">
+                        <i class="fa-solid fa-rotate text-xs"></i>
+                        <span>Reproses</span>
+                    </button>
+
+                    {{-- Group Excel: Import & Export --}}
+                    <div class="inline-flex items-center rounded-xl p-0.5 bg-gray-100 border border-gray-200 shadow-2xs shrink-0">
+                        <button type="button" @click="importModalOpen = true"
+                            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition cursor-pointer">
+                            <i class="fa-solid fa-file-import text-xs"></i>
+                            <span>Import</span>
+                        </button>
+                        <a href="{{ route('employee-attendance.export', request()->query()) }}"
+                            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold text-gray-700 hover:text-emerald-700 hover:bg-white transition">
+                            <i class="fa-solid fa-file-excel text-emerald-600 text-sm"></i>
+                            <span>Export</span>
+                        </a>
+                    </div>
                 </div>
             </div>
+
+            {{-- Banner Dispensasi Keterlambatan Aktif Hari Ini --}}
+            @if($todayTolerance)
+                <div class="mb-5 p-4 rounded-2xl bg-gradient-to-r from-amber-50 to-orange-50 border border-amber-200/90 shadow-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                    <div class="flex items-start sm:items-center gap-3">
+                        <div class="w-10 h-10 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0 shadow-xs">
+                            <i class="fa-solid fa-cloud-showers-heavy text-lg"></i>
+                        </div>
+                        <div>
+                            <div class="flex items-center gap-2 flex-wrap">
+                                <h3 class="text-xs font-bold text-amber-900 uppercase tracking-wider">Dispensasi Keterlambatan Hari Ini Aktif</h3>
+                                <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-200 text-amber-900">
+                                    Batas Masuk: {{ substr($todayTolerance->tolerance_time, 0, 5) }} WIB
+                                </span>
+                                @if($todayTolerance->company)
+                                    <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-white border border-amber-200 text-amber-800">
+                                        Perusahaan: {{ $todayTolerance->company->code }}
+                                    </span>
+                                @endif
+                                @if($todayTolerance->project)
+                                    <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-white border border-amber-200 text-amber-800">
+                                        Proyek: {{ $todayTolerance->project->name }}
+                                    </span>
+                                @endif
+                            </div>
+                            <p class="text-xs text-amber-800 mt-1">
+                                <strong>Alasan:</strong> {{ $todayTolerance->reason }}
+                                @if($todayTolerance->notes)
+                                    <span class="text-amber-700 italic">— {{ $todayTolerance->notes }}</span>
+                                @endif
+                            </p>
+                        </div>
+                    </div>
+                    <div class="flex items-center gap-2 shrink-0">
+                        <form method="POST" action="{{ route('employee-attendance.reprocess') }}" class="inline" @submit="isReprocessing = true">
+                            @csrf
+                            <input type="hidden" name="date" value="{{ $todayStr }}">
+                            @if($todayTolerance->company_id)
+                                <input type="hidden" name="company_id" value="{{ $todayTolerance->company_id }}">
+                            @endif
+                            @if($todayTolerance->project_id)
+                                <input type="hidden" name="project_id" value="{{ $todayTolerance->project_id }}">
+                            @endif
+                            <button type="submit" onclick="return confirm('Reproses seluruh presensi hari ini untuk disesuaikan dengan batas toleransi {{ substr($todayTolerance->tolerance_time, 0, 5) }} WIB?')"
+                                class="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold shadow-xs transition cursor-pointer">
+                                <i class="fa-solid fa-rotate"></i>
+                                <span>Reproses Presensi Hari Ini</span>
+                            </button>
+                        </form>
+                        <button type="button" @click="openEditToleranceModal(@json($todayTolerance))"
+                            class="inline-flex items-center gap-1 px-3 py-1.5 bg-white border border-amber-300 hover:bg-amber-100 text-amber-800 rounded-xl text-xs font-semibold shadow-2xs transition cursor-pointer">
+                            <i class="fa-solid fa-pen-to-square"></i>
+                            <span>Ubah</span>
+                        </button>
+                    </div>
+                </div>
+            @endif
 
             {{-- Flash Notification Alerts --}}
             @if(session('success'))
@@ -840,6 +918,12 @@
                 </div>
             </div>
 
+            {{-- Modal Setting Toleransi Keterlambatan --}}
+            @include('employee_attendance.partials.modal-tolerance')
+
+            {{-- Modal Reproses Presensi --}}
+            @include('employee_attendance.partials.modal-reprocess')
+
         </div>
     </div>
 
@@ -848,6 +932,10 @@
             return {
                 modalOpen: false,
                 importModalOpen: false,
+                toleranceModalOpen: false,
+                reprocessModalOpen: false,
+                isSubmittingTolerance: false,
+                isReprocessing: false,
                 selectedFileName: '',
                 selectedFileSize: '',
                 isImporting: false,
@@ -857,6 +945,155 @@
                 filterTab: 'all', // 'all', 'on_time', 'clarified', 'unclarified'
                 searchQuery: '{{ addslashes(request('search', '')) }}',
                 allRows: @json(collect($recapData)->map(fn($r) => ['nama' => $r->nama, 'nid' => (string)$r->nid])),
+
+                toleranceActiveTab: 'form', // 'form' or 'list'
+                toleranceForm: {
+                    id: @json($todayTolerance?->id ?? null),
+                    date: '{{ $todayStr }}',
+                    tolerance_time: @json($todayTolerance ? substr($todayTolerance->tolerance_time, 0, 5) : '09:00'),
+                    reason: @json($todayTolerance->reason ?? 'Hujan Deras / Akses Banjir'),
+                    notes: @json($todayTolerance->notes ?? ''),
+                    company_id: @json($todayTolerance?->company_id ? (string)$todayTolerance->company_id : ''),
+                    project_id: @json($todayTolerance?->project_id ? (string)$todayTolerance->project_id : ''),
+                    auto_recalculate: true,
+                },
+
+                reprocessForm: {
+                    date: '{{ $todayStr }}',
+                    company_id: '',
+                    project_id: '',
+                },
+
+                switchToleranceTab(tab) {
+                    this.toleranceActiveTab = tab;
+                    if (tab === 'form') {
+                        this.$nextTick(() => {
+                            setTimeout(() => {
+                                this.initToleranceSelect2();
+                            }, 50);
+                        });
+                    }
+                },
+
+                setQuickReason(reason, defaultTime = '09:00') {
+                    this.toleranceForm.reason = reason;
+                    if (!this.toleranceForm.tolerance_time || this.toleranceForm.tolerance_time === '08:30') {
+                        this.toleranceForm.tolerance_time = defaultTime;
+                    }
+                },
+
+                openNewToleranceModal() {
+                    this.toleranceActiveTab = 'form';
+                    this.toleranceForm.id = null;
+                    this.toleranceForm.date = '{{ $todayStr }}';
+                    this.toleranceForm.tolerance_time = '09:00';
+                    this.toleranceForm.reason = 'Hujan Deras / Akses Banjir';
+                    this.toleranceForm.notes = '';
+                    this.toleranceForm.company_id = '';
+                    this.toleranceForm.project_id = '';
+                    this.toleranceForm.auto_recalculate = true;
+                    this.toleranceModalOpen = true;
+
+                    this.$nextTick(() => {
+                        setTimeout(() => {
+                            this.initToleranceSelect2();
+                        }, 50);
+                    });
+                },
+
+                openEditToleranceModal(tol) {
+                    this.toleranceActiveTab = 'form';
+                    if (tol) {
+                        this.toleranceForm.id = tol.id;
+                        this.toleranceForm.date = tol.date ? tol.date.substring(0, 10) : '{{ $todayStr }}';
+                        this.toleranceForm.tolerance_time = tol.tolerance_time ? tol.tolerance_time.substring(0, 5) : '09:00';
+                        this.toleranceForm.reason = tol.reason || '';
+                        this.toleranceForm.notes = tol.notes || '';
+                        this.toleranceForm.company_id = tol.company_id ? String(tol.company_id) : '';
+                        this.toleranceForm.project_id = tol.project_id ? String(tol.project_id) : '';
+                        this.toleranceForm.auto_recalculate = true;
+                    }
+                    this.toleranceModalOpen = true;
+
+                    this.$nextTick(() => {
+                        setTimeout(() => {
+                            this.initToleranceSelect2();
+                        }, 50);
+                    });
+                },
+
+                openReprocessModal(date = null) {
+                    this.reprocessForm.date = date || this.toleranceForm.date || '{{ $todayStr }}';
+                    this.reprocessForm.company_id = '';
+                    this.reprocessForm.project_id = '';
+                    this.reprocessModalOpen = true;
+
+                    this.$nextTick(() => {
+                        setTimeout(() => {
+                            this.initReprocessSelect2();
+                        }, 50);
+                    });
+                },
+
+                initToleranceSelect2() {
+                    if (typeof $ === 'undefined' || !$.fn.select2) return;
+                    const $dialog = $('#tolerance-modal-dialog');
+                    if (!$dialog.length) return;
+
+                    // Destroy existing instance to prevent detached dropdowns
+                    if ($('#modal_tol_company').hasClass('select2-hidden-accessible')) {
+                        $('#modal_tol_company').select2('destroy');
+                    }
+                    if ($('#modal_tol_project').hasClass('select2-hidden-accessible')) {
+                        $('#modal_tol_project').select2('destroy');
+                    }
+
+                    const config = {
+                        width: '100%',
+                        dropdownParent: $dialog,
+                        matcher: window.select2MultiMatcher || undefined
+                    };
+
+                    $('#modal_tol_company').select2(config).val(this.toleranceForm.company_id || '').trigger('change.select2');
+                    $('#modal_tol_project').select2(config).val(this.toleranceForm.project_id || '').trigger('change.select2');
+
+                    $('#modal_tol_company').off('change.custom').on('change.custom', (e) => {
+                        this.toleranceForm.company_id = e.target.value;
+                    });
+                    $('#modal_tol_project').off('change.custom').on('change.custom', (e) => {
+                        this.toleranceForm.project_id = e.target.value;
+                    });
+                },
+
+                initReprocessSelect2() {
+                    if (typeof $ === 'undefined' || !$.fn.select2) return;
+                    const $dialog = $('#reprocess-modal-dialog');
+                    if (!$dialog.length) return;
+
+                    // Destroy existing instance to prevent detached dropdowns
+                    if ($('#modal_rep_company').hasClass('select2-hidden-accessible')) {
+                        $('#modal_rep_company').select2('destroy');
+                    }
+                    if ($('#modal_rep_project').hasClass('select2-hidden-accessible')) {
+                        $('#modal_rep_project').select2('destroy');
+                    }
+
+                    const config = {
+                        width: '100%',
+                        dropdownParent: $dialog,
+                        matcher: window.select2MultiMatcher || undefined
+                    };
+
+                    $('#modal_rep_company').select2(config).val(this.reprocessForm.company_id || '').trigger('change.select2');
+                    $('#modal_rep_project').select2(config).val(this.reprocessForm.project_id || '').trigger('change.select2');
+
+                    $('#modal_rep_company').off('change.custom').on('change.custom', (e) => {
+                        this.reprocessForm.company_id = e.target.value;
+                    });
+                    $('#modal_rep_project').off('change.custom').on('change.custom', (e) => {
+                        this.reprocessForm.project_id = e.target.value;
+                    });
+                },
                 handleFileSelect(e) {
                     const file = e.target.files[0];
                     if (file) {
@@ -928,5 +1165,20 @@
             };
         }
     </script>
+
+    @push('styles')
+    <style>
+        #tolerance-modal-dialog .select2-container--open,
+        #reprocess-modal-dialog .select2-container--open {
+            width: auto !important;
+            max-width: 100% !important;
+        }
+        #tolerance-modal-dialog .select2-dropdown,
+        #reprocess-modal-dialog .select2-dropdown {
+            border-radius: 0.75rem !important;
+            box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.15), 0 8px 10px -6px rgba(0, 0, 0, 0.1) !important;
+        }
+    </style>
+    @endpush
 </x-app-layout>
 

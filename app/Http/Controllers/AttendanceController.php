@@ -233,9 +233,16 @@ class AttendanceController extends Controller
         $shift = $this->getTodayShift($employee);
         $shiftStart = Carbon::parse($today . ' ' . $shift['start_time']);
         $lateLimitTime = !empty($shift['late_tolerance_time']) ? $shift['late_tolerance_time'] : '08:30';
+
+        // Cek apakah ada toleransi / dispensasi khusus hari ini (misal hujan, banjir, kendala teknis)
+        $specialTolerance = \App\Models\AttendanceTolerance::getToleranceForDate($today, $employee);
+        if ($specialTolerance) {
+            $lateLimitTime = substr($specialTolerance->tolerance_time, 0, 5);
+        }
+
         $toleranceLimit = Carbon::parse($today . ' ' . $lateLimitTime);
 
-        // Terlambat jika melewati batas jam toleransi keterlambatan (misal 08:30)
+        // Terlambat jika melewati batas jam toleransi keterlambatan (misal 08:30 atau batas toleransi khusus)
         $isLate = $now->gt($toleranceLimit);
 
         $attendance = Attendance::firstOrNew([
@@ -270,7 +277,12 @@ class AttendanceController extends Controller
         $attendance->check_in_lng = $lng;
         $attendance->check_in_distance = $distance ?? 0;
         $attendance->check_in_status = $isLate ? 'late' : 'on_time';
-        $attendance->check_in_notes = $request->input('notes');
+        $notes = $request->input('notes');
+        if ($specialTolerance && !$isLate && $now->gt($shiftStart)) {
+            $dispNote = "[Dispensasi: {$specialTolerance->reason} s/d {$lateLimitTime}]";
+            $notes = $notes ? "{$notes} | {$dispNote}" : $dispNote;
+        }
+        $attendance->check_in_notes = $notes;
         if (Schema::hasColumn('attendances', 'check_in_photo')) {
             $attendance->check_in_photo = $photoPath;
         }
@@ -278,7 +290,8 @@ class AttendanceController extends Controller
         $attendance->save();
 
         $statusLabel = $isLate ? 'Terlambat' : 'Tepat Waktu';
-        $toleranceNote = (!$isLate && $now->gt($shiftStart)) ? " (Dispensasi toleransi s/d {$lateLimitTime})" : "";
+        $toleranceReasonSuffix = ($specialTolerance && !$isLate) ? " - {$specialTolerance->reason}" : "";
+        $toleranceNote = (!$isLate && $now->gt($shiftStart)) ? " (Dispensasi s/d {$lateLimitTime}{$toleranceReasonSuffix})" : "";
 
         return response()->json([
             'success'  => true,

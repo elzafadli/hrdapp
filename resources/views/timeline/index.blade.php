@@ -8,7 +8,7 @@
                     </span>
                     <span>Timeline Perusahaan</span>
                 </h2>
-                <p class="text-xs text-gray-500 mt-0.5">Informasi kehadiran, cuti, izin, dan hari bahagia rekan kerja.</p>
+                <p class="text-xs text-gray-500 mt-0.5">Informasi kehadiran, cuti, dan izin rekan kerja.</p>
             </div>
 
             {{-- Quick Filter Chips --}}
@@ -18,12 +18,16 @@
                     <i class="fa-solid fa-list-ul mr-1"></i> Semua
                 </a>
                 <a href="{{ route('timeline.index', ['tab' => 'leave']) }}"
-                    class="px-3 py-1.5 rounded-lg transition {{ $filterTab === 'leave' ? 'bg-white text-amber-600 shadow-xs font-bold' : 'text-gray-600 hover:text-gray-900' }}">
-                    <i class="fa-regular fa-calendar-days mr-1"></i> Izin & Cuti
+                    class="px-3 py-1.5 rounded-lg transition {{ in_array($filterTab, ['leave', 'annual']) ? 'bg-white text-rose-600 shadow-xs font-bold' : 'text-gray-600 hover:text-gray-900' }}">
+                    <i class="fa-regular fa-calendar-check mr-1"></i> Cuti
                 </a>
-                <a href="{{ route('timeline.index', ['tab' => 'birthday']) }}"
-                    class="px-3 py-1.5 rounded-lg transition {{ $filterTab === 'birthday' ? 'bg-white text-rose-600 shadow-xs font-bold' : 'text-gray-600 hover:text-gray-900' }}">
-                    <i class="fa-solid fa-cake-candles mr-1"></i> Ulang Tahun
+                <a href="{{ route('timeline.index', ['tab' => 'permit']) }}"
+                    class="px-3 py-1.5 rounded-lg transition {{ $filterTab === 'permit' ? 'bg-white text-amber-600 shadow-xs font-bold' : 'text-gray-600 hover:text-gray-900' }}">
+                    <i class="fa-regular fa-clock mr-1"></i> Izin
+                </a>
+                <a href="{{ route('timeline.index', ['tab' => 'sick']) }}"
+                    class="px-3 py-1.5 rounded-lg transition {{ $filterTab === 'sick' ? 'bg-white text-purple-600 shadow-xs font-bold' : 'text-gray-600 hover:text-gray-900' }}">
+                    <i class="fa-solid fa-notes-medical mr-1"></i> Sakit
                 </a>
             </div>
         </div>
@@ -33,7 +37,7 @@
         <div class="max-w-2xl mx-auto px-3 sm:px-4 space-y-4">
 
             {{-- Notice Ringkas Hari Ini (Jika ada aktivitas hari ini) --}}
-            @if($todayLeaveCount > 0 || $todayBdayCount > 0)
+            @if($todayLeaveCount > 0)
                 <div class="bg-gradient-to-r from-blue-500 to-indigo-600 rounded-2xl p-4 text-white shadow-sm flex items-center justify-between">
                     <div class="flex items-center gap-3">
                         <div class="w-10 h-10 rounded-xl bg-white/20 backdrop-blur-sm flex items-center justify-center text-lg">
@@ -42,13 +46,7 @@
                         <div>
                             <div class="text-xs font-medium text-blue-100">Hari ini • {{ \Carbon\Carbon::today()->translatedFormat('d F Y') }}</div>
                             <div class="text-sm font-bold mt-0.5">
-                                @if($todayLeaveCount > 0 && $todayBdayCount > 0)
-                                    {{ $todayLeaveCount }} Rekan Izin/Cuti & {{ $todayBdayCount }} Rekan Ulang Tahun
-                                @elseif($todayLeaveCount > 0)
-                                    {{ $todayLeaveCount }} Rekan Kerja Sedang Izin / Cuti
-                                @else
-                                    {{ $todayBdayCount }} Rekan Kerja Berulang Tahun Hari Ini! 🎉
-                                @endif
+                                {{ $todayLeaveCount }} Rekan Kerja Sedang Izin / Cuti
                             </div>
                         </div>
                     </div>
@@ -76,35 +74,19 @@
                         </div>
                     </div>
 
-                    {{-- Notice Box (Kuning untuk Cuti/Izin, Pink untuk Ulang Tahun) --}}
-                    @if($post['type'] === 'leave')
-                        <div class="bg-amber-50/80 border border-amber-200/70 rounded-xl p-3 my-3.5 flex items-start gap-2.5">
-                            <div class="w-7 h-7 rounded-lg bg-amber-100/90 text-amber-700 flex items-center justify-center shrink-0 text-xs mt-0.5">
-                                <i class="fa-regular fa-calendar-days"></i>
-                            </div>
-                            <div class="text-xs text-amber-950 font-medium leading-relaxed pt-0.5">
-                                @if($post['is_today'])
-                                    Pada hari ini tanggal <span class="font-bold font-mono">{{ $post['date']->format('d/m/Y') }}</span>, terdapat {{ $post['count'] > 1 ? $post['count'] . ' karyawan yang melakukan izin / cuti antara lain :' : 'karyawan yang melakukan izin / cuti :' }}
-                                @else
-                                    Pada tanggal <span class="font-bold font-mono">{{ $post['date']->format('d/m/Y') }}</span>, terdapat {{ $post['count'] > 1 ? $post['count'] . ' karyawan yang melakukan izin / cuti antara lain :' : 'karyawan yang melakukan izin / cuti :' }}
-                                @endif
-                            </div>
+                    {{-- Notice Box (Kuning untuk Cuti/Izin) --}}
+                    <div class="bg-amber-50/80 border border-amber-200/70 rounded-xl p-3 my-3.5 flex items-start gap-2.5">
+                        <div class="w-7 h-7 rounded-lg bg-amber-100/90 text-amber-700 flex items-center justify-center shrink-0 text-xs mt-0.5">
+                            <i class="fa-regular fa-calendar-days"></i>
                         </div>
-                    @else
-                        {{-- Birthday Notice --}}
-                        <div class="bg-rose-50/80 border border-rose-200/70 rounded-xl p-3 my-3.5 flex items-start gap-2.5">
-                            <div class="w-7 h-7 rounded-lg bg-rose-100/90 text-rose-600 flex items-center justify-center shrink-0 text-xs mt-0.5">
-                                <i class="fa-solid fa-cake-candles"></i>
-                            </div>
-                            <div class="text-xs text-rose-950 font-medium leading-relaxed pt-0.5">
-                                @if($post['is_today'])
-                                    Pada hari ini tanggal <span class="font-bold font-mono">{{ $post['date']->format('d/m/Y') }}</span>, terdapat {{ $post['count'] > 1 ? $post['count'] . ' karyawan yang merayakan ulang tahun antara lain :' : 'karyawan yang merayakan ulang tahun :' }}
-                                @else
-                                    Pada tanggal <span class="font-bold font-mono">{{ $post['date']->format('d/m/Y') }}</span>, terdapat {{ $post['count'] > 1 ? $post['count'] . ' karyawan yang merayakan ulang tahun antara lain :' : 'karyawan yang merayakan ulang tahun :' }}
-                                @endif
-                            </div>
+                        <div class="text-xs text-amber-950 font-medium leading-relaxed pt-0.5">
+                            @if($post['is_today'])
+                                Pada hari ini tanggal <span class="font-bold font-mono">{{ $post['date']->format('d/m/Y') }}</span>, terdapat {{ $post['count'] > 1 ? $post['count'] . ' karyawan yang melakukan izin / cuti antara lain :' : 'karyawan yang melakukan izin / cuti :' }}
+                            @else
+                                Pada tanggal <span class="font-bold font-mono">{{ $post['date']->format('d/m/Y') }}</span>, terdapat {{ $post['count'] > 1 ? $post['count'] . ' karyawan yang melakukan izin / cuti antara lain :' : 'karyawan yang melakukan izin / cuti :' }}
+                            @endif
                         </div>
-                    @endif
+                    </div>
 
                     {{-- Daftar Karyawan --}}
                     <div class="divide-y divide-gray-100 border border-gray-100 rounded-xl overflow-hidden bg-gray-50/40">
@@ -153,7 +135,7 @@
                     </div>
                     <h3 class="text-base font-bold text-gray-900">Belum Ada Aktivitas Timeline</h3>
                     <p class="text-xs text-gray-500 max-w-sm mx-auto mt-1 leading-relaxed">
-                        Saat ini belum ada pengajuan cuti atau izin yang disetujui (approved) maupun karyawan yang berulang tahun dalam rentang waktu terbaru.
+                        Saat ini belum ada pengajuan cuti atau izin yang disetujui (approved) dalam rentang waktu terbaru.
                     </p>
                     <div class="mt-4 flex justify-center gap-2">
                         <a href="{{ route('leave.create') }}" class="inline-flex items-center px-3 py-1.5 rounded-xl bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 transition">

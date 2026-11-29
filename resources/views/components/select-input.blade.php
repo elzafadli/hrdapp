@@ -80,6 +80,7 @@
 
         .select2-container--open {
             z-index: 99999 !important;
+            width: auto !important;
         }
 
         .select2-dropdown {
