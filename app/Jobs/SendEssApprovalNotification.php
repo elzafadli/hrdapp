@@ -30,7 +30,7 @@ class SendEssApprovalNotification implements ShouldQueue
      * Create a new job instance.
      *
      * @param Model $approvable Dokumen ESS (LeaveRequest / OvertimeRequest)
-     * @param string $event 'submitted' | 'next_level' | 'completed' | 'auto_completed' | 'rejected'
+     * @param string $event 'submitted' | 'next_level' | 'completed' | 'auto_completed' | 'rejected' | 'reminder'
      * @param DocumentApproval|null $approvalStep Tahapan approval terkait (jika ada)
      * @param array $extra Data tambahan seperti catatan reject, dll.
      */
@@ -49,6 +49,9 @@ class SendEssApprovalNotification implements ShouldQueue
     {
         try {
             $this->approvable->loadMissing(['employee.jabatan', 'employee.user', 'user']);
+            if ($this->approvable instanceof LeaveRequest) {
+                $this->approvable->loadMissing(['specialLeaveType', 'permitType']);
+            }
 
             // 1. Tentukan deskripsi dokumen dan URL link
             $docInfo = $this->resolveDocumentInfo();
@@ -208,8 +211,8 @@ class SendEssApprovalNotification implements ShouldQueue
     {
         $receivers = collect();
 
-        // Kasus 1: Notifikasi ke Approver aktif (submitted / next_level)
-        if (in_array($this->event, ['submitted', 'next_level'])) {
+        // Kasus 1: Notifikasi ke Approver aktif (submitted / next_level / reminder)
+        if (in_array($this->event, ['submitted', 'next_level', 'reminder'])) {
             $step = $this->approvalStep;
 
             if (!$step && method_exists($this->approvable, 'approvals')) {
@@ -237,7 +240,7 @@ class SendEssApprovalNotification implements ShouldQueue
 
             foreach ($approverEmployees as $emp) {
                 $user = $emp->user ?? ($emp->email ? \App\Models\User::where('email', $emp->email)->first() : null);
-                $phone = $user?->phone ?? null;
+                $phone = $emp->phone ?? $user?->phone ?? null;
                 $formattedPhone = KirimiService::formatPhoneNumber($phone);
                 if ($formattedPhone) {
                     $receivers->push([
@@ -303,6 +306,21 @@ class SendEssApprovalNotification implements ShouldQueue
         if ($role === 'approver') {
             $levelText = "Level " . ($receiver['level'] ?? 1) . " (" . ($receiver['approver_jabatan'] ?? 'Atasan') . ")";
             $approverLink = "https://hrd.fincontrol.my.id/approval-inbox";
+
+            if ($this->event === 'reminder') {
+                return "⏰ *HRD NOTIFIKASI - PENGINGAT (REMINDER) PERSETUJUAN*\n\n"
+                    . "Halo Bapak/Ibu *{$receiver['name']}*,\n"
+                    . "Mohon kesediaannya untuk memeriksa permohonan berikut yang masih menunggu persetujuan Anda:\n\n"
+                    . "📋 *Jenis:* {$doc['type_label']}\n"
+                    . "📄 *No. Pengajuan:* {$doc['number']}\n"
+                    . "👤 *Pemohon:* {$doc['applicant_name']} ({$doc['applicant_jabatan']})\n"
+                    . "📅 *Waktu/Tanggal:* {$doc['date_range']}\n"
+                    . "⏳ *Durasi:* {$doc['duration']}\n"
+                    . "📝 *Keperluan:* {$doc['reason']}\n"
+                    . "⚡ *Tahap Approval:* {$levelText}\n\n"
+                    . "Silakan klik link berikut untuk meninjau dan memproses pengajuan:\n\n"
+                    . "{$approverLink}";
+            }
 
             return "📢 *HRD NOTIFIKASI - PERSETUJUAN PERMOHONAN*\n\n"
                 . "Halo Bapak/Ibu *{$receiver['name']}*,\n"
