@@ -305,7 +305,7 @@ class SendPendingApprovalRemindersCommand extends Command
     }
 
     /**
-     * Bangun pesan WhatsApp mode digest (rekap).
+     * Bangun pesan WhatsApp mode digest (rekap ringkas anti-spam).
      */
     protected function buildDigestMessage(EmpData $employee, array $items): string
     {
@@ -319,27 +319,49 @@ class SendPendingApprovalRemindersCommand extends Command
             return $this->buildIndividualMessage($employee, $doc, $approval);
         }
 
-        // Jika lebih dari 1 permohonan, buat daftar bernomor rapi
+        // Hitung pengelompokan berdasarkan jenis pengajuan
+        $typeCounts = [];
+        foreach ($items as $item) {
+            $t = $item['doc']['type_label'] ?? 'Permohonan';
+            $typeCounts[$t] = ($typeCounts[$t] ?? 0) + 1;
+        }
+
         $lines = [];
-        $lines[] = "⏰ *HRD NOTIFIKASI - PENGINGAT (REMINDER) PERSETUJUAN*";
+        $lines[] = "⏰ *HRD NOTIFIKASI - PENGINGAT PERSETUJUAN*";
         $lines[] = "";
         $lines[] = "Halo Bapak/Ibu *{$employee->name}*,";
-        $lines[] = "Terdapat *{$count} permohonan* yang saat ini masih menunggu persetujuan Anda di sistem ESS HRD:\n";
+        $lines[] = "Anda memiliki *{$count} permohonan* yang masih menunggu persetujuan Anda di ESS HRD:\n";
 
-        foreach ($items as $idx => $item) {
-            $no = $idx + 1;
-            $d = $item['doc'];
-            $lines[] = "{$no}. 📋 *{$d['type_label']}* ({$d['number']})";
-            $lines[] = "   👤 Pemohon: {$d['applicant_name']} ({$d['applicant_jabatan']})";
-            $lines[] = "   📅 Tanggal: {$d['date_range']} ({$d['duration']})";
-            $lines[] = "   ⚡ Tahap: Level {$d['level']} ({$d['approver_jabatan']})";
-            $lines[] = "   ⏳ Menunggu: {$d['waiting_time']}";
+        // Tampilkan ringkasan kategori jika jenis pengajuan beragam atau jumlah > 3
+        if ($count > 3 && count($typeCounts) > 1) {
+            $lines[] = "📊 *Ringkasan Kategori:*";
+            foreach ($typeCounts as $typeName => $tCount) {
+                $lines[] = "• {$typeName}: {$tCount} pengajuan";
+            }
             $lines[] = "";
         }
 
-        $lines[] = "Mohon kesediaannya untuk membuka tautan inbox persetujuan berikut guna meninjau dan memproses seluruh pengajuan:";
-        $lines[] = "👉 {$inboxLink}\n";
-        $lines[] = "Terima kasih atas perhatian dan kerja samanya. 🙏";
+        // Tampilkan daftar singkat (maksimal 5 item agar tidak menjadi spam/wall of text)
+        $maxPreview = 5;
+        $previewItems = array_slice($items, 0, $maxPreview);
+
+        $lines[] = "📋 *Daftar Pengajuan" . ($count > $maxPreview ? " (5 Teratas)" : "") . ":*";
+        foreach ($previewItems as $idx => $item) {
+            $no = $idx + 1;
+            $d = $item['doc'];
+            $lines[] = "{$no}. {$d['applicant_name']} - {$d['type_label']} ({$d['number']})";
+        }
+
+        if ($count > $maxPreview) {
+            $remaining = $count - $maxPreview;
+            $lines[] = "... dan *{$remaining} pengajuan lainnya*.";
+        }
+
+        $lines[] = "";
+        $lines[] = "Silakan buka tautan inbox berikut untuk memeriksa dan memproses seluruh pengajuan:";
+        $lines[] = "👉 {$inboxLink}";
+        $lines[] = "";
+        $lines[] = "Terima kasih atas kerja samanya. 🙏";
 
         return implode("\n", $lines);
     }
