@@ -65,11 +65,42 @@ class AttendanceSetting extends Model
         $hasProjectCol = Schema::hasColumn('attendance_settings', 'project_id');
 
         if ($employee && $hasCompanyCol) {
-            // Prioritas 1: Company + Project
-            if ($hasProjectCol && !empty($employee->company_id) && !empty($employee->project_id)) {
+            // Prioritas 0: Cek Lokasi berdasarkan Tim Shift aktif karyawan (hari ini / tim yang diikuti)
+            if ($hasProjectCol && method_exists($employee, 'getTeamShiftForDate')) {
+                try {
+                    $teamShift = $employee->getTeamShiftForDate();
+                    $activeTeam = $teamShift?->team ?? $employee->shiftTeams()->where('shift_teams.is_active', true)->first();
+
+                    if ($activeTeam) {
+                        if (!empty($activeTeam->project_id)) {
+                            $teamSetting = self::with(['company', 'project'])
+                                ->where('project_id', $activeTeam->project_id)
+                                ->when(!empty($activeTeam->company_id), fn($q) => $q->orderByRaw('CASE WHEN company_id = ? THEN 0 ELSE 1 END', [$activeTeam->company_id]))
+                                ->first();
+                            if ($teamSetting) {
+                                return $teamSetting;
+                            }
+                        }
+
+                        if (!empty($activeTeam->company_id)) {
+                            $teamSetting = self::with(['company', 'project'])
+                                ->where('company_id', $activeTeam->company_id)
+                                ->whereNull('project_id')
+                                ->first();
+                            if ($teamSetting) {
+                                return $teamSetting;
+                            }
+                        }
+                    }
+                } catch (\Throwable $e) {
+                }
+            }
+
+            // Prioritas 1: Project sesuai data karyawan (dengan atau tanpa company_id)
+            if ($hasProjectCol && !empty($employee->project_id)) {
                 $setting = self::with(['company', 'project'])
-                    ->where('company_id', $employee->company_id)
                     ->where('project_id', $employee->project_id)
+                    ->when(!empty($employee->company_id), fn($q) => $q->orderByRaw('CASE WHEN company_id = ? THEN 0 ELSE 1 END', [$employee->company_id]))
                     ->first();
                 if ($setting) {
                     return $setting;

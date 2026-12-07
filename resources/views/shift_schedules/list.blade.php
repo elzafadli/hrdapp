@@ -241,7 +241,7 @@
                                         <td class="px-5 py-3.5 text-center whitespace-nowrap">
                                             <div class="inline-flex items-center gap-1.5">
                                                 <button type="button"
-                                                    @click="openLocationModal({{ $item->project_id ? (int)$item->project_id : 'null' }})"
+                                                    @click="openLocationModal({{ $item->project_id ? (int)$item->project_id : 'null' }}, @js(array_map('strval', $item->team_ids ?? [])))"
                                                     class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 transition cursor-pointer"
                                                     title="Edit Lokasi & Radius Absensi">
                                                     <i class="fa-solid fa-location-dot text-[11px]"></i>
@@ -440,6 +440,18 @@
                             </div>
                         </div>
 
+                        <div>
+                            <x-input-label for="loc_team_ids" :value="__('Tim Shift yang Menggunakan Lokasi Ini')" />
+                            <x-select-input id="loc_team_ids" name="team_ids[]" multiple :noSelect2="true" class="w-full text-xs mt-1">
+                                @foreach($teams as $t)
+                                    <option value="{{ (string)$t->id }}">
+                                        {{ $t->name }}{{ $t->project ? ' (Project: ' . $t->project->name . ')' : '' }}
+                                    </option>
+                                @endforeach
+                            </x-select-input>
+                            <p class="text-[10px] text-gray-400 mt-1">Tim yang dipilih otomatis ditautkan ke Project & Perusahaan lokasi ini agar seluruh anggotanya absen di titik ini.</p>
+                        </div>
+
                         <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
                             <div>
                                 <x-input-label for="loc_latitude" :value="__('Latitude')" :required="true" />
@@ -500,11 +512,18 @@
             'radius_meters' => (int)$s->radius_meters,
             'allow_outside_radius' => (bool)$s->allow_outside_radius,
         ])->values()->all();
+
+        $allTeamsData = ($teams ?? collect())->map(fn($t) => [
+            'id' => (string)$t->id,
+            'name' => $t->name,
+            'project_id' => $t->project_id ? (string)$t->project_id : '',
+        ])->values()->all();
     @endphp
 
     <script>
         function shiftScheduleListApp() {
             const allLocations = @json($allLocationsData);
+            const allTeams = @json($allTeamsData);
 
             return {
                 uploadModalOpen: false,
@@ -518,6 +537,7 @@
                     longitude: '106.8166660',
                     radius_meters: 150,
                     allow_outside_radius: true,
+                    team_ids: [],
                 },
 
                 openUploadModal() {
@@ -539,13 +559,19 @@
                     });
                 },
 
-                openLocationModal(projectId = null) {
+                openLocationModal(projectId = null, preselectedTeamIds = null) {
                     const matched = projectId
                         ? allLocations.find(l => l.project_id === String(projectId))
                         : allLocations[0];
 
+                    const defaultTeams = Array.isArray(preselectedTeamIds) && preselectedTeamIds.length
+                        ? preselectedTeamIds
+                        : (matched && matched.project_id
+                            ? allTeams.filter(t => t.project_id === matched.project_id).map(t => t.id)
+                            : []);
+
                     if (matched) {
-                        this.locationForm = { ...matched };
+                        this.locationForm = { ...matched, team_ids: defaultTeams };
                     } else {
                         this.locationForm = {
                             id: '',
@@ -556,6 +582,7 @@
                             longitude: '106.8166660',
                             radius_meters: 150,
                             allow_outside_radius: true,
+                            team_ids: defaultTeams,
                         };
                     }
 
@@ -572,7 +599,7 @@
                     const $dialog = $('#location-modal-dialog');
                     if (!$dialog.length) return;
 
-                    ['#loc_preset', '#loc_company_id', '#loc_project_id'].forEach((sel) => {
+                    ['#loc_preset', '#loc_company_id', '#loc_project_id', '#loc_team_ids'].forEach((sel) => {
                         if ($(sel).hasClass('select2-hidden-accessible')) {
                             $(sel).select2('destroy');
                         }
@@ -587,12 +614,23 @@
                     $('#loc_preset').select2(cfg).val(this.locationForm.id || '').trigger('change.select2');
                     $('#loc_company_id').select2(cfg).val(this.locationForm.company_id || '').trigger('change.select2');
                     $('#loc_project_id').select2(cfg).val(this.locationForm.project_id || '').trigger('change.select2');
+                    $('#loc_team_ids').select2({
+                        ...cfg,
+                        placeholder: 'Pilih Tim Shift yang terdampak (misal TIM A, TIM B)...',
+                        closeOnSelect: false,
+                    }).val(this.locationForm.team_ids || []).trigger('change.select2');
 
                     $('#loc_preset').off('change.loc').on('change.loc', (e) => {
                         const val = e.target.value;
                         const found = allLocations.find(l => String(l.id) === String(val));
                         if (found) {
-                            this.locationForm = { ...found };
+                            const matchedTeams = found.project_id
+                                ? allTeams.filter(t => t.project_id === found.project_id).map(t => t.id)
+                                : [];
+                            this.locationForm = {
+                                ...found,
+                                team_ids: matchedTeams.length ? matchedTeams : (this.locationForm.team_ids || []),
+                            };
                         } else {
                             this.locationForm = {
                                 id: '',
@@ -603,10 +641,12 @@
                                 longitude: '106.8166660',
                                 radius_meters: 150,
                                 allow_outside_radius: true,
+                                team_ids: this.locationForm.team_ids || [],
                             };
                         }
                         $('#loc_company_id').val(this.locationForm.company_id || '').trigger('change.select2');
                         $('#loc_project_id').val(this.locationForm.project_id || '').trigger('change.select2');
+                        $('#loc_team_ids').val(this.locationForm.team_ids || []).trigger('change.select2');
                     });
 
                     $('#loc_company_id').off('change.loc').on('change.loc', (e) => {
@@ -614,6 +654,9 @@
                     });
                     $('#loc_project_id').off('change.loc').on('change.loc', (e) => {
                         this.locationForm.project_id = e.target.value;
+                    });
+                    $('#loc_team_ids').off('change.loc').on('change.loc', () => {
+                        this.locationForm.team_ids = $('#loc_team_ids').val() || [];
                     });
                 },
             };

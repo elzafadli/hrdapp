@@ -130,7 +130,7 @@ class ShiftScheduleController extends Controller
 
         $projects = Project::orderBy('name')->get();
         $companies = Company::orderBy('name')->get();
-        $teams = ShiftTeam::where('is_active', true)->orderBy('name')->get();
+        $teams = ShiftTeam::with('project')->where('is_active', true)->orderBy('name')->get();
         $shiftTypes = ShiftType::orderBy('code')->get();
         $attendanceSettings = Schema::hasTable('attendance_settings')
             ? AttendanceSetting::with(['company', 'project'])->orderByRaw('project_id IS NULL, company_id IS NULL')->get()
@@ -715,6 +715,8 @@ class ShiftScheduleController extends Controller
             'longitude'            => 'required|numeric|between:-180,180',
             'radius_meters'        => 'required|integer|min:10|max:50000',
             'allow_outside_radius' => 'nullable|boolean',
+            'team_ids'             => 'nullable|array',
+            'team_ids.*'           => 'exists:shift_teams,id',
         ]);
 
         $validated['allow_outside_radius'] = $request->boolean('allow_outside_radius');
@@ -728,15 +730,27 @@ class ShiftScheduleController extends Controller
             }
         }
 
+        $payload = collect($validated)->except(['id', 'team_ids'])->toArray();
+
         if (!empty($validated['id'])) {
             $setting = AttendanceSetting::findOrFail($validated['id']);
-            $setting->update(collect($validated)->except('id')->toArray());
+            $setting->update($payload);
             $actionText = 'diperbarui';
         } else {
-            AttendanceSetting::create(collect($validated)->except('id')->toArray());
+            AttendanceSetting::create($payload);
             $actionText = 'ditambahkan';
         }
 
-        return back()->with('success', "Lokasi absensi '{$validated['office_name']}' berhasil {$actionText}.");
+        $teamCount = 0;
+        if (!empty($validated['team_ids'])) {
+            $teamCount = ShiftTeam::whereIn('id', $validated['team_ids'])->update([
+                'project_id' => $validated['project_id'],
+                'company_id' => $validated['company_id'],
+            ]);
+        }
+
+        $teamNote = $teamCount > 0 ? " dan diterapkan ke {$teamCount} tim." : '.';
+
+        return back()->with('success', "Lokasi absensi '{$validated['office_name']}' berhasil {$actionText}{$teamNote}");
     }
 }
