@@ -78,13 +78,60 @@
                     </ul>
                 </li>
 
+                {{-- Shift & Jadwal Dropdown (Menu Khusus Shift) --}}
+                <li
+                    x-data="{ open: {{ request()->routeIs('shift-teams.*') || request()->routeIs('shift-schedules.*') || request()->routeIs('work-schedules.*') || request()->routeIs('emp-schedules.*') ? 'true' : 'false' }} }">
+                    <button type="button" @click="open = !open"
+                        class="flex items-center w-full px-3 py-2 rounded-xl group transition duration-75 {{ request()->routeIs('shift-teams.*') || request()->routeIs('shift-schedules.*') || request()->routeIs('work-schedules.*') || request()->routeIs('emp-schedules.*') ? 'bg-gray-800 text-white font-bold' : 'text-slate-300 hover:bg-gray-800/80 hover:text-white' }}">
+                        <i
+                            class="fa-solid fa-business-time w-4 h-4 text-sm transition duration-75 {{ request()->routeIs('shift-teams.*') || request()->routeIs('shift-schedules.*') || request()->routeIs('work-schedules.*') || request()->routeIs('emp-schedules.*') ? 'text-white' : 'text-slate-400 group-hover:text-white' }}"></i>
+                        <span class="flex-1 ms-3 text-left whitespace-nowrap">Manajemen Shift</span>
+                        <i class="fa-solid fa-chevron-down w-3 h-3 text-xs transition duration-150"
+                            :class="{ 'rotate-180': open }"></i>
+                    </button>
+                    <ul x-show="open" x-collapse class="py-1 space-y-0.5">
+                        <li>
+                            <a href="{{ route('shift-teams.index') }}"
+                                class="flex items-center gap-2.5 w-full px-3 py-1.5 pl-5 transition duration-75 rounded-lg text-[13px] group {{ request()->routeIs('shift-teams.*') ? 'text-white bg-gray-800 font-semibold' : 'text-slate-400 hover:text-white hover:bg-gray-800/60' }}">
+                                <i
+                                    class="fa-solid fa-people-group text-xs w-4 text-center {{ request()->routeIs('shift-teams.*') ? 'text-blue-400' : 'text-slate-500 group-hover:text-slate-300' }}"></i>
+                                <span>Master Tim Shift</span>
+                            </a>
+                        </li>
+                        <li>
+                            <a href="{{ route('shift-schedules.index') }}"
+                                class="flex items-center gap-2.5 w-full px-3 py-1.5 pl-5 transition duration-75 rounded-lg text-[13px] group {{ request()->routeIs('shift-schedules.*') ? 'text-white bg-gray-800 font-semibold' : 'text-slate-400 hover:text-white hover:bg-gray-800/60' }}">
+                                <i
+                                    class="fa-solid fa-file-excel text-xs w-4 text-center {{ request()->routeIs('shift-schedules.*') ? 'text-blue-400' : 'text-slate-500 group-hover:text-slate-300' }}"></i>
+                                <span>Upload Shift Tim</span>
+                            </a>
+                        </li>
+                        <li>
+                            <a href="{{ route('work-schedules.index') }}"
+                                class="flex items-center gap-2.5 w-full px-3 py-1.5 pl-5 transition duration-75 rounded-lg text-[13px] group {{ request()->routeIs('work-schedules.*') ? 'text-white bg-gray-800 font-semibold' : 'text-slate-400 hover:text-white hover:bg-gray-800/60' }}">
+                                <i
+                                    class="fa-solid fa-clock text-xs w-4 text-center {{ request()->routeIs('work-schedules.*') ? 'text-blue-400' : 'text-slate-500 group-hover:text-slate-300' }}"></i>
+                                <span>Jadwal & Jam Kerja</span>
+                            </a>
+                        </li>
+                        <li>
+                            <a href="{{ route('emp-schedules.index') }}"
+                                class="flex items-center gap-2.5 w-full px-3 py-1.5 pl-5 transition duration-75 rounded-lg text-[13px] group {{ request()->routeIs('emp-schedules.*') ? 'text-white bg-gray-800 font-semibold' : 'text-slate-400 hover:text-white hover:bg-gray-800/60' }}">
+                                <i
+                                    class="fa-solid fa-user-clock text-xs w-4 text-center {{ request()->routeIs('emp-schedules.*') ? 'text-blue-400' : 'text-slate-500 group-hover:text-slate-300' }}"></i>
+                                <span>Penugasan Shift</span>
+                            </a>
+                        </li>
+                    </ul>
+                </li>
+
                 {{-- Setting Dropdown (Master Data & Operasional) --}}
                 <li
-                    x-data="{ open: {{ request()->routeIs('employee-jabatan.*') || request()->routeIs('approval-settings.*') || request()->routeIs('holidays.*') || request()->routeIs('work-schedules.*') || request()->routeIs('emp-schedules.*') || request()->routeIs('special-leave-types.*') || request()->routeIs('permit-types.*') || request()->routeIs('attendance-settings.*') || request()->routeIs('leave-balances.*') || request()->routeIs('payroll-settings.*') || request()->routeIs('payroll-components.*') ? 'true' : 'false' }} }">
+                    x-data="{ open: {{ request()->routeIs('employee-jabatan.*') || request()->routeIs('approval-settings.*') || request()->routeIs('holidays.*') || request()->routeIs('special-leave-types.*') || request()->routeIs('permit-types.*') || request()->routeIs('attendance-settings.*') || request()->routeIs('leave-balances.*') || request()->routeIs('payroll-settings.*') || request()->routeIs('payroll-components.*') ? 'true' : 'false' }} }">
                     <button type="button" @click="open = !open"
-                        class="flex items-center w-full px-3 py-2 rounded-xl group transition duration-75 {{ request()->routeIs('employee-jabatan.*') || request()->routeIs('approval-settings.*') || request()->routeIs('holidays.*') || request()->routeIs('work-schedules.*') || request()->routeIs('emp-schedules.*') || request()->routeIs('special-leave-types.*') || request()->routeIs('permit-types.*') || request()->routeIs('attendance-settings.*') || request()->routeIs('leave-balances.*') || request()->routeIs('payroll-settings.*') || request()->routeIs('payroll-components.*') ? 'bg-gray-800 text-white font-bold' : 'text-slate-300 hover:bg-gray-800/80 hover:text-white' }}">
+                        class="flex items-center w-full px-3 py-2 rounded-xl group transition duration-75 {{ request()->routeIs('employee-jabatan.*') || request()->routeIs('approval-settings.*') || request()->routeIs('holidays.*') || request()->routeIs('special-leave-types.*') || request()->routeIs('permit-types.*') || request()->routeIs('attendance-settings.*') || request()->routeIs('leave-balances.*') || request()->routeIs('payroll-settings.*') || request()->routeIs('payroll-components.*') ? 'bg-gray-800 text-white font-bold' : 'text-slate-300 hover:bg-gray-800/80 hover:text-white' }}">
                         <i
-                            class="fa-solid fa-sliders w-4 h-4 text-sm transition duration-75 {{ request()->routeIs('employee-jabatan.*') || request()->routeIs('approval-settings.*') || request()->routeIs('holidays.*') || request()->routeIs('work-schedules.*') || request()->routeIs('emp-schedules.*') || request()->routeIs('special-leave-types.*') || request()->routeIs('permit-types.*') || request()->routeIs('attendance-settings.*') || request()->routeIs('leave-balances.*') || request()->routeIs('payroll-settings.*') || request()->routeIs('payroll-components.*') ? 'text-white' : 'text-slate-400 group-hover:text-white' }}"></i>
+                            class="fa-solid fa-sliders w-4 h-4 text-sm transition duration-75 {{ request()->routeIs('employee-jabatan.*') || request()->routeIs('approval-settings.*') || request()->routeIs('holidays.*') || request()->routeIs('special-leave-types.*') || request()->routeIs('permit-types.*') || request()->routeIs('attendance-settings.*') || request()->routeIs('leave-balances.*') || request()->routeIs('payroll-settings.*') || request()->routeIs('payroll-components.*') ? 'text-white' : 'text-slate-400 group-hover:text-white' }}"></i>
                         <span class="flex-1 ms-3 text-left whitespace-nowrap">Setting</span>
                         <i class="fa-solid fa-chevron-down w-3 h-3 text-xs transition duration-150"
                             :class="{ 'rotate-180': open }"></i>
@@ -123,22 +170,6 @@
                                 <i
                                     class="fa-solid fa-calendar-days text-xs w-4 text-center {{ request()->routeIs('holidays.*') ? 'text-blue-400' : 'text-slate-500 group-hover:text-slate-300' }}"></i>
                                 <span>Hari Libur Nasional</span>
-                            </a>
-                        </li>
-                        <li>
-                            <a href="{{ route('work-schedules.index') }}"
-                                class="flex items-center gap-2.5 w-full px-3 py-1.5 pl-5 transition duration-75 rounded-lg text-[13px] group {{ request()->routeIs('work-schedules.*') ? 'text-white bg-gray-800 font-semibold' : 'text-slate-400 hover:text-white hover:bg-gray-800/60' }}">
-                                <i
-                                    class="fa-solid fa-business-time text-xs w-4 text-center {{ request()->routeIs('work-schedules.*') ? 'text-blue-400' : 'text-slate-500 group-hover:text-slate-300' }}"></i>
-                                <span>Jadwal & Jam Kerja</span>
-                            </a>
-                        </li>
-                        <li>
-                            <a href="{{ route('emp-schedules.index') }}"
-                                class="flex items-center gap-2.5 w-full px-3 py-1.5 pl-5 transition duration-75 rounded-lg text-[13px] group {{ request()->routeIs('emp-schedules.*') ? 'text-white bg-gray-800 font-semibold' : 'text-slate-400 hover:text-white hover:bg-gray-800/60' }}">
-                                <i
-                                    class="fa-solid fa-user-clock text-xs w-4 text-center {{ request()->routeIs('emp-schedules.*') ? 'text-blue-400' : 'text-slate-500 group-hover:text-slate-300' }}"></i>
-                                <span>Penugasan Shift</span>
                             </a>
                         </li>
 

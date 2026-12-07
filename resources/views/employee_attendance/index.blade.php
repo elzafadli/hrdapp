@@ -338,8 +338,8 @@
                                     {{-- Total Masuk --}}
                                     <td class="px-4 py-3.5 text-center">
                                         <button type="button"
-                                            @click="openModal({{ json_encode($row) }}, 'all')"
-                                            class="inline-flex items-center justify-center px-2.5 py-0.5 rounded-full text-xs font-extrabold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 transition shadow-2xs"
+                                            @click="openModal({{ $row->emp_id }}, @js($row->nama), @js($row->nid), {{ $row->total_masuk }}, 'all')"
+                                            class="inline-flex items-center justify-center px-2.5 py-0.5 rounded-full text-xs font-extrabold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 transition shadow-2xs cursor-pointer"
                                             title="Klik untuk melihat seluruh riwayat hari kerja">
                                             {{ $row->total_masuk }}
                                         </button>
@@ -348,8 +348,8 @@
                                     {{-- Jumlah Tepat Waktu --}}
                                     <td class="px-4 py-3.5 text-center">
                                         <button type="button"
-                                            @click="openModal({{ json_encode($row) }}, 'on_time')"
-                                            class="inline-flex items-center justify-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 transition shadow-2xs"
+                                            @click="openModal({{ $row->emp_id }}, @js($row->nama), @js($row->nid), {{ $row->total_masuk }}, 'on_time')"
+                                            class="inline-flex items-center justify-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 transition shadow-2xs cursor-pointer"
                                             title="Klik untuk melihat riwayat tepat waktu">
                                             {{ $row->jumlah_tepat_waktu }}
                                         </button>
@@ -359,8 +359,8 @@
                                     <td class="px-4 py-3.5 text-center">
                                         @if($row->klarifikasi_terlambat > 0)
                                             <button type="button"
-                                                @click="openModal({{ json_encode($row) }}, 'clarified')"
-                                                class="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200 font-bold text-xs transition shadow-xs group"
+                                                @click="openModal({{ $row->emp_id }}, @js($row->nama), @js($row->nid), {{ $row->total_masuk }}, 'clarified')"
+                                                class="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200 font-bold text-xs transition shadow-xs group cursor-pointer"
                                                 title="Klik untuk melihat data detail klarifikasi">
                                                 <i class="fa-solid fa-file-circle-check text-emerald-500 group-hover:scale-110 transition-transform"></i>
                                                 <span>{{ $row->klarifikasi_terlambat }}</span>
@@ -375,8 +375,8 @@
                                     <td class="px-4 py-3.5 text-center">
                                         @if($row->tidak_klarifikasi > 0)
                                             <button type="button"
-                                                @click="openModal({{ json_encode($row) }}, 'unclarified')"
-                                                class="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-amber-50 text-amber-700 hover:bg-amber-100 border border-amber-200 font-bold text-xs transition shadow-xs group"
+                                                @click="openModal({{ $row->emp_id }}, @js($row->nama), @js($row->nid), {{ $row->total_masuk }}, 'unclarified')"
+                                                class="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-amber-50 text-amber-700 hover:bg-amber-100 border border-amber-200 font-bold text-xs transition shadow-xs group cursor-pointer"
                                                 title="Klik untuk melihat data detail tanpa klarifikasi">
                                                 <i class="fa-solid fa-clock text-amber-500 group-hover:scale-110 transition-transform"></i>
                                                 <span>{{ $row->tidak_klarifikasi }}</span>
@@ -391,8 +391,8 @@
                                     <td class="px-4 py-3.5 text-center">
                                         @if($row->total_tidak_masuk > 0)
                                             <button type="button"
-                                                @click="openModal({{ json_encode($row) }}, 'absent')"
-                                                class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 transition shadow-2xs group"
+                                                @click="openModal({{ $row->emp_id }}, @js($row->nama), @js($row->nid), {{ $row->total_masuk }}, 'absent')"
+                                                class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 transition shadow-2xs group cursor-pointer"
                                                 title="Klik untuk melihat tanggal tidak masuk / alpa">
                                                 <i class="fa-solid fa-user-xmark text-rose-500 text-[10px]"></i>
                                                 <span>{{ $row->total_tidak_masuk }}</span>
@@ -405,8 +405,8 @@
                                     {{-- Mata (Action Column with Eye Icon Button) --}}
                                     <td class="px-4 py-3.5 text-center">
                                         <button type="button"
-                                            @click="openModal({{ json_encode($row) }}, 'all')"
-                                            class="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-slate-100 hover:bg-blue-600 text-slate-600 hover:text-white transition shadow-xs group"
+                                            @click="openModal({{ $row->emp_id }}, @js($row->nama), @js($row->nid), {{ $row->total_masuk }}, 'all')"
+                                            class="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-slate-100 hover:bg-blue-600 text-slate-600 hover:text-white transition shadow-xs group cursor-pointer"
                                             title="Lihat Detail Riwayat Seluruh Hari Kerja">
                                             <i class="fa-solid fa-eye text-xs group-hover:scale-110 transition-transform"></i>
                                         </button>
@@ -537,8 +537,14 @@
                     </div>
 
                     {{-- Modal Body: Table Detail --}}
-                    <div class="p-6 overflow-y-auto flex-1">
-                        <div class="border border-gray-200 rounded-xl overflow-hidden shadow-xs">
+                    <div class="p-6 overflow-y-auto flex-1 relative">
+                        {{-- Loading State --}}
+                        <div x-show="isLoadingDetail" class="py-12 flex flex-col items-center justify-center text-gray-500 gap-3">
+                            <i class="fa-solid fa-circle-notch fa-spin text-2xl text-blue-600"></i>
+                            <span class="text-xs font-semibold">Memuat detail riwayat presensi karyawan...</span>
+                        </div>
+
+                        <div x-show="!isLoadingDetail" class="border border-gray-200 rounded-xl overflow-hidden shadow-xs">
                             <table class="w-full text-left text-xs">
                                 <thead class="bg-slate-50 text-slate-700 uppercase tracking-wider font-bold text-[11px] border-b border-gray-200">
                                     <tr>
@@ -941,6 +947,8 @@
                 isImporting: false,
                 selectedEmployee: null,
                 attendanceList: [],
+                isLoadingDetail: false,
+                detailCache: {},
                 previewImage: null,
                 filterTab: 'all', // 'all', 'on_time', 'clarified', 'unclarified'
                 searchQuery: '{{ addslashes(request('search', '')) }}',
@@ -1126,14 +1134,45 @@
                     const q = this.searchQuery.toLowerCase().trim();
                     return this.allRows.filter(r => (r.nama && r.nama.toLowerCase().includes(q)) || (r.nid && r.nid.toLowerCase().includes(q))).length;
                 },
-                openModal(row, tab = 'all') {
-                    this.selectedEmployee = row;
-                    this.attendanceList = row.attendance_details || row.late_details || [];
+                async openModal(empId, nama, nid, totalMasuk, tab = 'all') {
+                    this.selectedEmployee = {
+                        id: empId,
+                        nama: nama,
+                        nid: nid,
+                        total_masuk: totalMasuk
+                    };
                     this.filterTab = tab;
                     this.modalOpen = true;
+
+                    if (this.detailCache[empId]) {
+                        this.attendanceList = this.detailCache[empId];
+                        this.isLoadingDetail = false;
+                        return;
+                    }
+
+                    this.isLoadingDetail = true;
+                    this.attendanceList = [];
+
+                    try {
+                        const params = new URLSearchParams({
+                            start_date: '{{ $startDateStr }}',
+                            end_date: '{{ $endDateStr }}',
+                            mode: 'full'
+                        });
+                        const res = await fetch(`{{ url('employee-attendance') }}/${empId}/detail?${params.toString()}`, {
+                            headers: { 'Accept': 'application/json' }
+                        });
+                        const data = await res.json();
+                        this.attendanceList = data.attendance_details || [];
+                        this.detailCache[empId] = this.attendanceList;
+                    } catch (e) {
+                        this.attendanceList = [];
+                    } finally {
+                        this.isLoadingDetail = false;
+                    }
                 },
-                openLateModal(row, tab = 'all') {
-                    this.openModal(row, tab);
+                openLateModal(empId, nama, nid, totalMasuk, tab = 'all') {
+                    this.openModal(empId, nama, nid, totalMasuk, tab);
                 },
                 closeModal() {
                     this.modalOpen = false;

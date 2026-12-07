@@ -5,7 +5,9 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\Schema;
 
 class EmpData extends Model
 {
@@ -325,6 +327,40 @@ class EmpData extends Model
         return $this->hasMany(EmpSchedule::class, 'emp_id');
     }
 
+    public function shiftTeams(): BelongsToMany
+    {
+        return $this->belongsToMany(ShiftTeam::class, 'shift_team_members', 'emp_id', 'shift_team_id')
+            ->withPivot(['is_leader'])
+            ->withTimestamps();
+    }
+
+    /**
+     * Ambil jadwal shift tim karyawan untuk tanggal tertentu (jika karyawan tergabung dalam tim shift
+     * dan jadwal tim untuk tanggal tersebut sudah diunggah).
+     */
+    public function getTeamShiftForDate($date = null): ?ShiftTeamSchedule
+    {
+        try {
+            if (!Schema::hasTable('shift_team_members') || !Schema::hasTable('shift_team_schedules')) {
+                return null;
+            }
+
+            $targetDate = $date ? \Carbon\Carbon::parse($date)->toDateString() : now()->toDateString();
+
+            $teamIds = $this->shiftTeams()->where('shift_teams.is_active', true)->pluck('shift_teams.id');
+            if ($teamIds->isEmpty()) {
+                return null;
+            }
+
+            return ShiftTeamSchedule::with(['team', 'shiftType'])
+                ->whereIn('shift_team_id', $teamIds)
+                ->whereDate('date', $targetDate)
+                ->first();
+        } catch (\Throwable $e) {
+            return null;
+        }
+    }
+
     /**
      * Mendapatkan jadwal kerja karyawan untuk tanggal tertentu.
      * Jika karyawan belum terdaftar di emp_schedules, otomatis menggunakan jadwal default (Reguler).
@@ -352,9 +388,15 @@ class EmpData extends Model
 
     /**
      * Cek apakah tanggal tertentu adalah hari kerja untuk karyawan ini.
+     * Memprioritaskan jadwal shift tim jika tersedia pada tanggal tersebut.
      */
     public function isWorkDay($date): bool
     {
+        $teamShift = $this->getTeamShiftForDate($date);
+        if ($teamShift) {
+            return !$teamShift->is_off && $teamShift->shiftType !== null;
+        }
+
         $schedule = $this->getWorkScheduleForDate($date);
 
         return $schedule ? $schedule->isWorkDay($date) : false;
@@ -366,6 +408,40 @@ class EmpData extends Model
      */
     public function calculateWorkingDays($startDate, $endDate): float
     {
+        try {
+            if (Schema::hasTable('shift_team_members') && Schema::hasTable('shift_team_schedules')) {
+                $teamIds = $this->shiftTeams()->where('shift_teams.is_active', true)->pluck('shift_teams.id');
+                if ($teamIds->isNotEmpty()) {
+                    $start = \Carbon\Carbon::parse($startDate)->startOfDay();
+                    $end = \Carbon\Carbon::parse($endDate)->startOfDay();
+                    if ($start->lte($end)) {
+                        $teamSchedules = ShiftTeamSchedule::whereIn('shift_team_id', $teamIds)
+                            ->whereBetween('date', [$start->toDateString(), $end->toDateString()])
+                            ->get()
+                            ->keyBy(fn($s) => $s->date->toDateString());
+
+                        if ($teamSchedules->isNotEmpty()) {
+                            $days = 0.0;
+                            $fallbackSchedule = $this->getWorkScheduleForDate($startDate);
+                            foreach (\Carbon\CarbonPeriod::create($start, $end) as $d) {
+                                $dStr = $d->toDateString();
+                                if ($teamSchedules->has($dStr)) {
+                                    $ts = $teamSchedules->get($dStr);
+                                    if (!$ts->is_off && $ts->shift_type_id) {
+                                        $days += 1.0;
+                                    }
+                                } elseif ($fallbackSchedule && $fallbackSchedule->isWorkDay($d)) {
+                                    $days += 1.0;
+                                }
+                            }
+                            return $days;
+                        }
+                    }
+                }
+            }
+        } catch (\Throwable $e) {
+        }
+
         $schedule = $this->getWorkScheduleForDate($startDate);
 
         return $schedule ? $schedule->calculateWorkingDays($startDate, $endDate) : 0.0;

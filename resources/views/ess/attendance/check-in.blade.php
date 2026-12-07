@@ -68,7 +68,7 @@
                             </div>
                             <div class="min-w-0 flex-1">
                                 <span class="text-[10px] font-semibold text-slate-400 uppercase tracking-wider block">Jadwal Shift Kerja</span>
-                                <span class="text-xs font-bold text-slate-800 break-words leading-snug block">{{ $shift['name'] ?? 'Reguler' }}</span>
+                                <span class="text-xs font-bold text-slate-800 break-words leading-snug block">{{ $shift['label'] ?? ($shift['name'] ?? 'Reguler') }}</span>
                             </div>
                         </div>
                         <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0 mt-0.5 sm:mt-0 whitespace-nowrap">

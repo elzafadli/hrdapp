@@ -10,6 +10,8 @@ use App\Models\Holiday;
 use App\Models\LeaveRequest;
 use App\Models\LeaveRequestDate;
 use App\Models\Project;
+use App\Models\ShiftTeamMember;
+use App\Models\ShiftTeamSchedule;
 use App\Models\WorkSchedule;
 use Carbon\Carbon;
 use Carbon\CarbonPeriod;
@@ -28,7 +30,7 @@ class EmployeeAttendanceController extends Controller
      */
     public function index(Request $request)
     {
-        $data = $this->buildRecapData($request, true);
+        $data = $this->buildRecapData($request, true, false);
 
         $todayStr = Carbon::today()->toDateString();
         $companies = Schema::hasTable('companies') ? Company::orderBy('name')->get() : collect();
@@ -770,7 +772,7 @@ class EmployeeAttendanceController extends Controller
     /**
      * Hitung Rekapitulasi Presensi Karyawan & Rincian Keterlambatan.
      */
-    protected function buildRecapData(Request $request, bool $paginate = false): array
+    protected function buildRecapData(Request $request, bool $paginate = false, bool $includeDetails = true): array
     {
         // 1. Filter Rentang Tanggal (Default Cut-Off Penggajian Tanggal 25)
         if ($request->filled('start_date') && $request->filled('end_date')) {
@@ -791,7 +793,7 @@ class EmployeeAttendanceController extends Controller
         $endDateStr = $endDate->toDateString();
 
         // 2. Query Karyawan
-        $employeeQuery = EmpData::with(['jabatan', 'project.company', 'company'])->orderBy('name');
+        $employeeQuery = EmpData::with(['jabatan', 'project.company', 'company', 'schedules.workSchedule.days'])->orderBy('name');
 
         if ($request->filled('employee_id')) {
             $employeeQuery->where('id', $request->input('employee_id'));
@@ -833,6 +835,24 @@ class EmployeeAttendanceController extends Controller
                 ->groupBy('emp_id');
         }
 
+        // Pre-fetch LeaveRequest fallback agar tidak terjadi N+1 query di dalam loop tanggal
+        $leaveRequestsByEmp = collect();
+        if (Schema::hasTable('leave_requests') && !empty($empIds)) {
+            $leaveRequestsByEmp = LeaveRequest::with(['approvals', 'files'])
+                ->whereIn('emp_id', $empIds)
+                ->where(function ($q) use ($startDateStr, $endDateStr) {
+                    $q->where(function ($sub) use ($startDateStr, $endDateStr) {
+                        $sub->whereDate('full_day_start_date', '<=', $endDateStr)
+                            ->whereDate('full_day_end_date', '>=', $startDateStr);
+                    })->orWhere(function ($sub) use ($startDateStr, $endDateStr) {
+                        $sub->whereDate('half_day_start_date', '<=', $endDateStr)
+                            ->whereDate('half_day_end_date', '>=', $startDateStr);
+                    });
+                })
+                ->get()
+                ->groupBy('emp_id');
+        }
+
         $holidayDates = Holiday::getHolidayDatesBetween($startDate, $endDate);
         $defaultSchedule = WorkSchedule::getDefault();
 
@@ -841,6 +861,27 @@ class EmployeeAttendanceController extends Controller
             $tolerances = AttendanceTolerance::whereBetween('date', [$startDateStr, $endDateStr])
                 ->where('is_active', true)
                 ->get();
+        }
+
+        // Preload Shift Tim & Jadwal Shift Tim untuk periode ini (jika tabel sudah dimigrasi)
+        $empTeamMap = collect();
+        $teamSchedulesByTeam = collect();
+        if (Schema::hasTable('shift_team_members') && Schema::hasTable('shift_team_schedules') && !empty($empIds)) {
+            $empTeamMap = ShiftTeamMember::whereIn('emp_id', $empIds)
+                ->whereHas('team', fn($q) => $q->where('is_active', true))
+                ->get()
+                ->groupBy('emp_id')
+                ->map(fn($items) => $items->pluck('shift_team_id')->all());
+
+            $allTeamIds = $empTeamMap->flatten()->unique()->values()->all();
+            if (!empty($allTeamIds)) {
+                $teamSchedulesByTeam = ShiftTeamSchedule::with('shiftType')
+                    ->whereIn('shift_team_id', $allTeamIds)
+                    ->whereBetween('date', [$startDateStr, $endDateStr])
+                    ->get()
+                    ->groupBy('shift_team_id')
+                    ->map(fn($items) => $items->keyBy(fn($s) => Carbon::parse($s->date)->toDateString()));
+            }
         }
 
         // 4. Kalkulasi Rekapitulasi per Karyawan
@@ -857,8 +898,16 @@ class EmployeeAttendanceController extends Controller
                 return Carbon::parse($att->date)->toDateString();
             });
 
-            // Jadwal kerja karyawan
-            $schedule = $emp->getWorkScheduleForDate($startDate) ?? $defaultSchedule;
+            // Jadwal kerja karyawan (gunakan relasi yang sudah di-eager load)
+            $empSchedule = $emp->schedules
+                ->filter(function ($s) use ($startDateStr) {
+                    $eff = $s->effective_date ? $s->effective_date->toDateString() : null;
+                    $end = $s->end_date ? $s->end_date->toDateString() : null;
+                    return $eff && $eff <= $startDateStr && (!$end || $end >= $startDateStr);
+                })
+                ->sortByDesc('effective_date')
+                ->first();
+            $schedule = ($empSchedule && $empSchedule->workSchedule) ? $empSchedule->workSchedule : $defaultSchedule;
             $workDaysMap = $schedule ? $schedule->days->pluck('is_work_day', 'day_of_week')->toArray() : [1 => true, 2 => true, 3 => true, 4 => true, 5 => true];
 
             $period = CarbonPeriod::create($startDate, $endDate);
@@ -873,11 +922,27 @@ class EmployeeAttendanceController extends Controller
             $processedDates = [];
 
             // Iterasi per HARI KERJA karyawan
+            $empTeamIds = $empTeamMap->get($emp->id, []);
             foreach ($period as $currentDate) {
                 $dateStr = $currentDate->toDateString();
                 $dayOfWeek = $currentDate->dayOfWeekIso; // 1 = Senin, ..., 7 = Minggu
                 $isHoliday = in_array($dateStr, $holidayDates);
-                $isWorkDay = !$isHoliday && !empty($workDaysMap[$dayOfWeek]);
+
+                // Cek apakah ada jadwal Shift Tim pada tanggal ini
+                $teamScheduleForDate = null;
+                foreach ($empTeamIds as $tid) {
+                    $teamDays = $teamSchedulesByTeam->get($tid);
+                    if ($teamDays && $teamDays->has($dateStr)) {
+                        $teamScheduleForDate = $teamDays->get($dateStr);
+                        break;
+                    }
+                }
+
+                if ($teamScheduleForDate) {
+                    $isWorkDay = !$teamScheduleForDate->is_off && $teamScheduleForDate->shiftType !== null;
+                } else {
+                    $isWorkDay = !$isHoliday && !empty($workDaysMap[$dayOfWeek]);
+                }
 
                 // Hanya proses hari kerja!
                 if (!$isWorkDay) {
@@ -894,17 +959,15 @@ class EmployeeAttendanceController extends Controller
                 $leaveReq = $leaveDateRecord?->leaveRequest;
 
                 if (!$leaveReq) {
-                    $leaveReq = LeaveRequest::with(['approvals', 'files'])
-                        ->where('emp_id', $emp->id)
-                        ->where(function ($q) use ($dateStr) {
-                            $q->where(function ($sub) use ($dateStr) {
-                                $sub->whereDate('full_day_start_date', '<=', $dateStr)
-                                    ->whereDate('full_day_end_date', '>=', $dateStr);
-                            })->orWhere(function ($sub) use ($dateStr) {
-                                $sub->whereDate('half_day_start_date', '<=', $dateStr)
-                                    ->whereDate('half_day_end_date', '>=', $dateStr);
-                            });
-                        })->first();
+                    $leaveReq = $leaveRequestsByEmp->get($emp->id, collect())->first(function ($lr) use ($dateStr) {
+                        $fStart = $lr->full_day_start_date ? Carbon::parse($lr->full_day_start_date)->toDateString() : null;
+                        $fEnd   = $lr->full_day_end_date ? Carbon::parse($lr->full_day_end_date)->toDateString() : null;
+                        $hStart = $lr->half_day_start_date ? Carbon::parse($lr->half_day_start_date)->toDateString() : null;
+                        $hEnd   = $lr->half_day_end_date ? Carbon::parse($lr->half_day_end_date)->toDateString() : null;
+
+                        return ($fStart && $fEnd && $fStart <= $dateStr && $fEnd >= $dateStr)
+                            || ($hStart && $hEnd && $hStart <= $dateStr && $hEnd >= $dateStr);
+                    });
                 }
 
                 $hasClarification = $leaveReq !== null;
@@ -1084,47 +1147,50 @@ class EmployeeAttendanceController extends Controller
                 }
             }
 
-            // Tambahkan jika ada presensi yang dilakukan di luar hari kerja reguler (misal lembur Sabtu/Minggu/Libur)
-            foreach ($empAtts as $att) {
-                $dateStr = Carbon::parse($att->date)->toDateString();
-                if (in_array($dateStr, $processedDates) || empty($att->check_in_time)) {
-                    continue;
+            if ($includeDetails) {
+                // Tambahkan jika ada presensi yang dilakukan di luar hari kerja reguler (misal lembur Sabtu/Minggu/Libur)
+                foreach ($empAtts as $att) {
+                    $dateStr = Carbon::parse($att->date)->toDateString();
+                    if (in_array($dateStr, $processedDates) || empty($att->check_in_time)) {
+                        continue;
+                    }
+                    $dateCarbon = Carbon::parse($att->date);
+                    $detailItem = [
+                        'nama'              => $emp->name,
+                        'nid'               => (string) ($emp->nik_karyawan ?: $emp->id),
+                        'hari'              => $dateCarbon->translatedFormat('l'),
+                        'tgl_telat'         => $dateCarbon->format('d/m/Y'),
+                        'tgl_lengkap'       => $dateCarbon->translatedFormat('l, d/m/Y'),
+                        'tgl_raw'           => $dateStr,
+                        'is_late'           => false,
+                        'type'              => 'holiday_work',
+                        'attendance_type'   => 'on_time',
+                        'attendance_status' => 'Lembur / Masuk Hari Libur',
+                        'izin_cuti'         => '',
+                        'full_doc_number'   => '',
+                        'status'            => 'Lembur',
+                        'status_badge'      => 'secondary',
+                        'has_clarification' => false,
+                        'check_in_time'     => substr($att->check_in_time, 0, 5),
+                        'check_out_time'    => $att->check_out_time ? substr($att->check_out_time, 0, 5) : '-',
+                        'photo_url'         => $att->check_in_photo_url,
+                        'check_out_photo'   => $att->check_out_photo_url,
+                        'attachment_url'    => null,
+                        'notes'             => $att->check_in_notes ?: 'Presensi di luar jadwal hari kerja',
+                    ];
+                    $attendanceDetails[] = $detailItem;
                 }
-                $dateCarbon = Carbon::parse($att->date);
-                $detailItem = [
-                    'nama'              => $emp->name,
-                    'nid'               => (string) ($emp->nik_karyawan ?: $emp->id),
-                    'hari'              => $dateCarbon->translatedFormat('l'),
-                    'tgl_telat'         => $dateCarbon->format('d/m/Y'),
-                    'tgl_lengkap'       => $dateCarbon->translatedFormat('l, d/m/Y'),
-                    'tgl_raw'           => $dateStr,
-                    'is_late'           => false,
-                    'type'              => 'holiday_work',
-                    'attendance_type'   => 'on_time',
-                    'attendance_status' => 'Lembur / Masuk Hari Libur',
-                    'izin_cuti'         => '',
-                    'full_doc_number'   => '',
-                    'status'            => 'Lembur',
-                    'status_badge'      => 'secondary',
-                    'has_clarification' => false,
-                    'check_in_time'     => substr($att->check_in_time, 0, 5),
-                    'check_out_time'    => $att->check_out_time ? substr($att->check_out_time, 0, 5) : '-',
-                    'photo_url'         => $att->check_in_photo_url,
-                    'check_out_photo'   => $att->check_out_photo_url,
-                    'attachment_url'    => null,
-                    'notes'             => $att->check_in_notes ?: 'Presensi di luar jadwal hari kerja',
-                ];
-                $attendanceDetails[] = $detailItem;
-            }
 
-            // Urutkan attendanceDetails berdasarkan tanggal ascending
-            usort($attendanceDetails, function ($a, $b) {
-                return strcmp($a['tgl_raw'], $b['tgl_raw']);
-            });
+                // Urutkan attendanceDetails berdasarkan tanggal ascending
+                usort($attendanceDetails, function ($a, $b) {
+                    return strcmp($a['tgl_raw'], $b['tgl_raw']);
+                });
+            }
 
             $totalMasuk = $onTimeCount + $klarifikasiCount + $tidakKlarifikasiCount;
 
             $recapData[] = (object) [
+                'emp_id'                => $emp->id,
                 'employee'              => $emp,
                 'nama'                  => $emp->name,
                 'nid'                   => (string) ($emp->nik_karyawan ?: $emp->id),
@@ -1159,6 +1225,24 @@ class EmployeeAttendanceController extends Controller
      */
     public function getLateDetail(Request $request, EmpData $employee)
     {
+        if ($request->input('mode') === 'full') {
+            $detailRequest = $request->duplicate();
+            $detailRequest->merge(['employee_id' => $employee->id]);
+            $data = $this->buildRecapData($detailRequest, false, true);
+            $recap = $data['recapData'][0] ?? null;
+
+            return response()->json([
+                'employee' => [
+                    'id'          => $employee->id,
+                    'name'        => $employee->name,
+                    'nid'         => (string) ($employee->nik_karyawan ?: $employee->id),
+                    'total_masuk' => $recap?->total_masuk ?? 0,
+                ],
+                'attendance_details' => $recap?->attendance_details ?? [],
+                'late_details'       => $recap?->late_details ?? [],
+            ]);
+        }
+
         $startDate = $request->input('start_date', Carbon::now()->startOfMonth()->toDateString());
         $endDate = $request->input('end_date', Carbon::now()->endOfMonth()->toDateString());
 

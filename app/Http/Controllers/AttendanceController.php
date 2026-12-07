@@ -52,6 +52,39 @@ class AttendanceController extends Controller
             ];
         }
 
+        // Prioritas 1: Cek apakah karyawan memiliki jadwal shift dari Tim Shift pada tanggal ini
+        $teamShift = $employee->getTeamShiftForDate($targetDate);
+        if ($teamShift) {
+            $teamName = $teamShift->team?->name ?? 'Tim Shift';
+            if ($teamShift->is_off || !$teamShift->shiftType) {
+                return [
+                    'name'                   => $teamName . ' (Off)',
+                    'start_time'             => '08:00',
+                    'end_time'               => '17:00',
+                    'late_tolerance_minutes' => 0,
+                    'late_tolerance_time'    => null,
+                    'is_work_day'            => false,
+                    'label'                  => $teamName . ' • Day Off (Tidak Bertugas)',
+                ];
+            }
+
+            $shiftType = $teamShift->shiftType;
+            $startTime = substr($shiftType->start_time, 0, 5);
+            $endTime   = substr($shiftType->end_time, 0, 5);
+            $tolMins   = (int) ($shiftType->late_tolerance_minutes ?? 0);
+            $tolTime   = Carbon::parse($targetDate->toDateString() . ' ' . $startTime)->addMinutes($tolMins)->format('H:i');
+
+            return [
+                'name'                   => $teamName . ' • ' . $shiftType->name,
+                'start_time'             => $startTime,
+                'end_time'               => $endTime,
+                'late_tolerance_minutes' => $tolMins,
+                'late_tolerance_time'    => $tolTime,
+                'is_work_day'            => true,
+                'label'                  => "{$teamName} • {$shiftType->name} ({$startTime} - {$endTime})",
+            ];
+        }
+
         $schedule = $employee->getWorkScheduleForDate($targetDate);
         $dayOfWeek = $targetDate->dayOfWeekIso; // 1: Senin ... 7: Minggu
         $scheduleDay = $schedule ? $schedule->days->where('day_of_week', $dayOfWeek)->first() : null;

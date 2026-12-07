@@ -83,6 +83,20 @@ Route::middleware('auth')->group(function () {
         Route::post('emp-schedules/bulk-assign', [\App\Http\Controllers\EmpScheduleController::class, 'bulkAssign'])->name('emp-schedules.bulk-assign');
         Route::resource('emp-schedules', \App\Http\Controllers\EmpScheduleController::class);
 
+        // Master Tim Shift & Upload Jadwal Shift Tim (Excel)
+        Route::post('shift-teams/{shift_team}/members', [\App\Http\Controllers\ShiftTeamController::class, 'syncMembers'])->name('shift-teams.members');
+        Route::resource('shift-teams', \App\Http\Controllers\ShiftTeamController::class)->except(['show', 'create', 'edit']);
+
+        Route::get('shift-schedules', [\App\Http\Controllers\ShiftScheduleController::class, 'index'])->name('shift-schedules.index');
+        Route::get('shift-schedules/matrix', [\App\Http\Controllers\ShiftScheduleController::class, 'matrix'])->name('shift-schedules.matrix');
+        Route::get('shift-schedules/template', [\App\Http\Controllers\ShiftScheduleController::class, 'downloadTemplate'])->name('shift-schedules.template');
+        Route::post('shift-schedules/import', [\App\Http\Controllers\ShiftScheduleController::class, 'importExcel'])->name('shift-schedules.import');
+        Route::post('shift-schedules/update-cell', [\App\Http\Controllers\ShiftScheduleController::class, 'updateCell'])->name('shift-schedules.update-cell');
+        Route::delete('shift-schedules/destroy-month', [\App\Http\Controllers\ShiftScheduleController::class, 'destroyMonth'])->name('shift-schedules.destroy-month');
+        Route::post('shift-schedules/location', [\App\Http\Controllers\ShiftScheduleController::class, 'saveLocation'])->name('shift-schedules.location.save');
+        Route::post('shift-schedules/shift-types', [\App\Http\Controllers\ShiftScheduleController::class, 'storeShiftType'])->name('shift-schedules.shift-types.store');
+        Route::delete('shift-schedules/shift-types/{shift_type}', [\App\Http\Controllers\ShiftScheduleController::class, 'destroyShiftType'])->name('shift-schedules.shift-types.destroy');
+
         Route::resource('special-leave-types', \App\Http\Controllers\SpecialLeaveTypeController::class);
         Route::resource('permit-types', \App\Http\Controllers\PermitTypeController::class);
 

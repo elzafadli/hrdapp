@@ -2,6 +2,7 @@
 
 <div wire:ignore class="{{ $attributes->get('class') }}">
     <select name="{{ $attributes->get('name') }}" id="{{ $attributes->get('id') }}" {{ $disabled ? 'disabled' : '' }}
+        {{ $attributes->has('multiple') ? 'multiple' : '' }}
         {{ $attributes->whereStartsWith('x-') }}
         {{ $attributes->whereStartsWith('on') }}
         {{ $attributes->whereStartsWith('wire:') }}
