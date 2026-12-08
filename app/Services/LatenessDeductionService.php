@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Attendance;
+use App\Models\AttendanceTolerance;
 use App\Models\EmpData;
 use App\Models\EmpLoan;
 use App\Models\PayrollComponent;
@@ -243,31 +244,60 @@ class LatenessDeductionService
                 $checkInTime = $att->check_in_time ? substr($att->check_in_time, 0, 8) : null;
                 $attDate = $att->date ? Carbon::parse($att->date) : null;
 
-                // Tentukan batas toleransi keterlambatan dari Jadwal Kerja (WorkSchedule)
-                $lateLimit = '08:30';
+                // Tentukan batas toleransi keterlambatan (Shift Tim -> WorkSchedule -> Dispensasi Khusus)
+                $lateLimitFull = '08:30:00';
                 $scheduleName = 'Reguler';
+                $specialTolerance = null;
+
                 if ($attDate) {
-                    $schedule = $emp->getWorkScheduleForDate($attDate) ?? WorkSchedule::getDefault();
-                    if ($schedule) {
-                        $scheduleName = $schedule->name;
-                        $dayOfWeek = $attDate->dayOfWeekIso;
-                        $scheduleDay = $schedule->days ? $schedule->days->where('day_of_week', $dayOfWeek)->first() : null;
-                        if ($scheduleDay && !empty($scheduleDay->late_tolerance_time)) {
-                            $lateLimit = substr($scheduleDay->late_tolerance_time, 0, 5);
-                        } elseif ($scheduleDay && !empty($scheduleDay->start_time)) {
-                            $tolMin = $schedule->late_tolerance_minutes ?? 30;
-                            $lateLimit = Carbon::parse($scheduleDay->start_time)->addMinutes($tolMin)->format('H:i');
+                    $teamShift = $emp->getTeamShiftForDate($attDate);
+                    if ($teamShift && !$teamShift->is_off && $teamShift->shiftType) {
+                        $scheduleName = ($teamShift->team?->name ?? 'Tim Shift') . ' • ' . $teamShift->shiftType->name;
+                        $startTime = substr($teamShift->shiftType->start_time, 0, 5);
+                        $tolMin = (int) ($teamShift->shiftType->late_tolerance_minutes ?? 0);
+                        $lateLimitFull = Carbon::parse($attDate->toDateString() . ' ' . $startTime)
+                            ->addMinutes($tolMin)
+                            ->format('H:i:s');
+                    } else {
+                        $schedule = $emp->getWorkScheduleForDate($attDate) ?? WorkSchedule::getDefault();
+                        if ($schedule) {
+                            $scheduleName = $schedule->name;
+                            $dayOfWeek = $attDate->dayOfWeekIso;
+                            $scheduleDay = $schedule->days ? $schedule->days->where('day_of_week', $dayOfWeek)->first() : null;
+                            if ($scheduleDay && !empty($scheduleDay->late_tolerance_time)) {
+                                $lateLimitFull = strlen($scheduleDay->late_tolerance_time) === 5
+                                    ? $scheduleDay->late_tolerance_time . ':00'
+                                    : $scheduleDay->late_tolerance_time;
+                            } elseif ($scheduleDay && !empty($scheduleDay->start_time)) {
+                                $tolMin = $schedule->late_tolerance_minutes ?? 30;
+                                $lateLimitFull = Carbon::parse($scheduleDay->start_time)->addMinutes($tolMin)->format('H:i:s');
+                            }
                         }
+                    }
+
+                    $specialTolerance = AttendanceTolerance::getToleranceForDate($attDate->toDateString(), $emp);
+                    if ($specialTolerance && !empty($specialTolerance->tolerance_time)) {
+                        $lateLimitFull = strlen($specialTolerance->tolerance_time) === 5
+                            ? $specialTolerance->tolerance_time . ':00'
+                            : $specialTolerance->tolerance_time;
                     }
                 }
 
-                if ($att->check_in_status === 'late' || $att->status === 'late') {
-                    $isLate = true;
-                } elseif (!empty($checkInTime)) {
-                    $timeShort = substr($checkInTime, 0, 5);
-                    if ($timeShort > $lateLimit) {
+                $lateLimit = substr($lateLimitFull, 0, 5);
+                $checkInFull = $checkInTime
+                    ? (strlen($checkInTime) === 5 ? $checkInTime . ':00' : $checkInTime)
+                    : null;
+
+                if ($specialTolerance) {
+                    $isLate = !empty($checkInFull) && ($checkInFull > $lateLimitFull);
+                } elseif (!empty($checkInFull)) {
+                    if ($att->check_in_status === 'late' || $att->status === 'late') {
+                        $isLate = ($checkInFull > $lateLimitFull);
+                    } elseif ($checkInFull > $lateLimitFull && $att->check_in_status !== 'on_time') {
                         $isLate = true;
                     }
+                } elseif ($att->check_in_status === 'late' || $att->status === 'late') {
+                    $isLate = true;
                 }
 
                 if ($isLate) {
