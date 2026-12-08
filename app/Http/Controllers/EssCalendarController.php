@@ -40,7 +40,6 @@ class EssCalendarController extends Controller
     public function index(Request $request)
     {
         $employee = $this->getEmployee();
-        $user     = Auth::user();
 
         // Parameter Bulan & Tahun
         $year  = (int) $request->input('year', now()->year);
@@ -53,12 +52,6 @@ class EssCalendarController extends Controller
             $month = 1;
             $year++;
         }
-
-        // Cek Hak Akses Approver / Supervisor (persis seperti logika menu Approval Inbox di sidebar via helper)
-        $isApprover = is_user_approver($user);
-
-        // Scope Awal: Approver dapat melihat Semua Tim (default) atau Pengajuan Saya. Non-approver hanya Pengajuan Saya.
-        $scope = $isApprover ? $request->input('scope', 'team') : 'my';
 
         $filterType   = $request->input('type', 'all');
         $filterStatus = $request->input('status', 'all');
@@ -95,14 +88,12 @@ class EssCalendarController extends Controller
                 'leaveRequest.approvals.jabatan',
                 'leaveRequest.approvals.approver',
                 'leaveRequest.files',
-            ])->whereHas('leaveRequest', function ($q) use ($isApprover, $employee) {
+            ])->whereHas('leaveRequest', function ($q) use ($employee) {
                 $q->where('status', '!=', 'cancelled');
-                if (!$isApprover) {
-                    if ($employee) {
-                        $q->where('emp_id', $employee->id);
-                    } else {
-                        $q->whereRaw('1 = 0');
-                    }
+                if ($employee) {
+                    $q->where('emp_id', $employee->id);
+                } else {
+                    $q->whereRaw('1 = 0');
                 }
             })->whereBetween('date', [
                 $startOfGrid->toDateString(),
@@ -146,12 +137,10 @@ class EssCalendarController extends Controller
                 $endOfGrid->toDateString()
             ]);
 
-            if (!$isApprover) {
-                if ($employee) {
-                    $otQuery->where('emp_id', $employee->id);
-                } else {
-                    $otQuery->whereRaw('1 = 0');
-                }
+            if ($employee) {
+                $otQuery->where('emp_id', $employee->id);
+            } else {
+                $otQuery->whereRaw('1 = 0');
             }
 
             $overtimes = $otQuery->get();
@@ -256,13 +245,11 @@ class EssCalendarController extends Controller
 
         return view('ess.calendar.index', [
             'employee'         => $employee,
-            'isApprover'       => $isApprover,
             'year'             => $year,
             'month'            => $month,
             'currentMonthName' => $currentMonthName,
             'prevMonth'        => ['month' => $prevMonth->month, 'year' => $prevMonth->year],
             'nextMonth'        => ['month' => $nextMonth->month, 'year' => $nextMonth->year],
-            'scope'            => $scope,
             'filterType'       => $filterType,
             'filterStatus'     => $filterStatus,
             'calendarGrid'     => $calendarGrid,

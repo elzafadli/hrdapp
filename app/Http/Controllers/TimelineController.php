@@ -12,8 +12,8 @@ use Illuminate\Support\Facades\Schema;
 class TimelineController extends Controller
 {
     /**
-     * Tampilan utama timeline aktivitas perusahaan & karyawan.
-     * Menampilkan cuti/izin/sakit yang sudah di-approve.
+     * Tampilan utama timeline pengajuan pribadi karyawan.
+     * Menampilkan cuti/izin/sakit milik user yang login beserta status approval-nya.
      * Lembur dikecualikan sesuai instruksi.
      */
     public function index(Request $request)
@@ -33,7 +33,7 @@ class TimelineController extends Controller
         $startDate = $today->copy()->subDays(45);
         $endDate = $today->copy()->addDays(7);
 
-        // 1. Ambil pengajuan Cuti, Cuti Khusus, Izin, Sakit yang SUDAH APPROVE / COMPLETED
+        // 1. Ambil pengajuan Cuti, Cuti Khusus, Izin, Sakit milik user sendiri (semua status kecuali cancelled)
         // Lembur (OvertimeRequest) TIDAK dimasukkan
         $leavePosts = collect();
         if (Schema::hasTable('leave_request_dates') && Schema::hasTable('leave_requests')) {
@@ -44,8 +44,13 @@ class TimelineController extends Controller
                 'leaveRequest.specialLeaveType',
                 'leaveRequest.permitType',
             ])
-            ->whereHas('leaveRequest', function ($q) use ($filterTab) {
-                $q->whereIn('status', ['approved', 'completed']);
+            ->whereHas('leaveRequest', function ($q) use ($filterTab, $employee) {
+                if ($employee) {
+                    $q->where('emp_id', $employee->id);
+                } else {
+                    $q->whereRaw('1 = 0');
+                }
+                $q->where('status', '!=', 'cancelled');
                 if ($filterTab === 'leave' || $filterTab === 'annual') {
                     $q->whereIn('leave_type', ['annual', 'special']);
                 } elseif ($filterTab === 'permit') {
@@ -68,18 +73,18 @@ class TimelineController extends Controller
             foreach ($groupedLeaves as $dateKey => $items) {
                 $dateObj = Carbon::parse($dateKey);
 
-                // Group by employee agar karyawan yang mengajukan rentang hari tidak terduplikasi per hari
-                $empGroups = $items->groupBy('emp_id');
+                // Group by leave_request_id agar tiap pengajuan tampil dengan status approval masing-masing
+                $reqGroups = $items->groupBy('leave_request_id');
                 $employeesList = [];
 
-                foreach ($empGroups as $empId => $empItems) {
-                    $firstItem = $empItems->first();
-                    $emp = $firstItem->leaveRequest?->employee;
-                    if (!$emp) {
+                foreach ($reqGroups as $reqId => $reqItems) {
+                    $firstItem = $reqItems->first();
+                    $leaveReq = $firstItem->leaveRequest;
+                    $emp = $leaveReq?->employee;
+                    if (!$emp || !$leaveReq) {
                         continue;
                     }
 
-                    $leaveReq = $firstItem->leaveRequest;
                     $badges = [];
 
                     if ($leaveReq->leave_type === 'annual') {
@@ -128,6 +133,29 @@ class TimelineController extends Controller
                         ];
                     }
 
+                    $statusBadge = match ($leaveReq->status) {
+                        'approved', 'completed' => [
+                            'label' => 'Disetujui',
+                            'badge_class' => 'bg-emerald-50 text-emerald-700 border-emerald-200',
+                            'icon' => 'fa-circle-check',
+                        ],
+                        'pending' => [
+                            'label' => 'Menunggu Persetujuan',
+                            'badge_class' => 'bg-amber-50 text-amber-700 border-amber-200',
+                            'icon' => 'fa-clock',
+                        ],
+                        'rejected' => [
+                            'label' => 'Ditolak',
+                            'badge_class' => 'bg-rose-50 text-rose-700 border-rose-200',
+                            'icon' => 'fa-circle-xmark',
+                        ],
+                        default => [
+                            'label' => ucfirst($leaveReq->status),
+                            'badge_class' => 'bg-gray-50 text-gray-700 border-gray-200',
+                            'icon' => 'fa-circle',
+                        ],
+                    };
+
                     $employeesList[] = [
                         'employee' => $emp,
                         'name' => $emp->name,
@@ -137,6 +165,7 @@ class TimelineController extends Controller
                         'jabatan' => $emp->jabatan?->jabatan ?? 'Karyawan',
                         'company' => $emp->effective_company ?? $defaultCompany,
                         'badges' => $badges,
+                        'status_badge' => $statusBadge,
                     ];
                 }
 

@@ -348,7 +348,7 @@
 
                         <div class="p-3 rounded-xl bg-slate-50 border border-gray-200">
                             <label class="flex items-start gap-2.5 cursor-pointer text-xs">
-                                <input type="checkbox" name="auto_create_team" value="1" checked
+                                <input type="checkbox" name="auto_create_team" value="1"
                                     class="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 mt-0.5">
                                 <div>
                                     <span class="font-bold text-gray-800 block">Otomatis buat Tim jika belum ada di Master Tim</span>

@@ -16,7 +16,7 @@ class EmpScheduleController extends Controller
     public function index(Request $request)
     {
         if ($request->ajax()) {
-            $query = EmpData::with(['jabatan', 'project', 'company', 'schedules.workSchedule'])
+            $query = EmpData::with(['jabatan', 'project', 'company', 'schedules.workSchedule', 'shiftTeams'])
                 ->orderBy('name', 'asc');
 
             if ($request->filled('project_id')) {
@@ -48,7 +48,28 @@ class EmpScheduleController extends Controller
                     return $row->project ? e($row->project->name) : '-';
                 })
                 ->addColumn('current_schedule', function ($row) use ($defaultSchedule) {
-                    // Cek jadwal aktif terbaru
+                    // Prioritas 1: Cek apakah karyawan tergabung dalam Tim Shift aktif (sama seperti logika isWorkDay)
+                    $activeTeam = $row->shiftTeams->where('is_active', true)->first();
+                    if ($activeTeam) {
+                        $todayShift = $row->getTeamShiftForDate(Carbon::today());
+                        $subText = 'Tim Shift Aktif';
+                        if ($todayShift) {
+                            if ($todayShift->is_off) {
+                                $subText = 'Hari ini: OFF / Libur';
+                            } elseif ($todayShift->shiftType) {
+                                $start = substr($todayShift->shiftType->start_time, 0, 5);
+                                $end = substr($todayShift->shiftType->end_time, 0, 5);
+                                $subText = 'Hari ini: ' . e($todayShift->shiftType->name) . ' (' . $start . ' - ' . $end . ')';
+                            }
+                        }
+
+                        return '<div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-purple-50 text-purple-700 border border-purple-200">
+                            <i class="fa-solid fa-users-gear text-[10px]"></i> Shift: ' . e($activeTeam->name) . '
+                        </div>'
+                        . '<div class="text-[10px] text-gray-500 mt-0.5">' . $subText . '</div>';
+                    }
+
+                    // Prioritas 2: Cek jadwal aktif terbaru di emp_schedules
                     $activeSchedule = $row->schedules()
                         ->with('workSchedule')
                         ->where('effective_date', '<=', Carbon::today())

@@ -60,37 +60,8 @@ class ApprovalInboxController extends Controller
             'approver',
         ]);
 
-        // Filter berdasarkan jabatan user / karyawan penanggung jawab
-        if ($employee) {
-            if (Schema::hasColumn('document_approvals', 'approver_emp_id')) {
-                $query->where(function ($q) use ($employee) {
-                    $q->where('approver_emp_id', $employee->id)
-                      ->orWhere(function ($sub) use ($employee) {
-                          $sub->whereNull('approver_emp_id')
-                              ->where('jabatan_id', $employee->jabatan_id);
-                      });
-                });
-            } else {
-                $query->where('jabatan_id', $employee->jabatan_id);
-            }
-
-            // Tidak tampilkan pengajuan diri sendiri
-            $query->where(function ($q) use ($employee, $morphClasses) {
-                foreach ($morphClasses as $class) {
-                    $q->orWhere(function ($sub) use ($employee, $class) {
-                        $sub->where('approvable_type', $class)
-                            ->whereHasMorph('approvable', [$class], function ($inner) use ($employee) {
-                                $inner->where('emp_id', '!=', $employee->id);
-                            });
-                    });
-                }
-            });
-        } elseif ($isSuperAdmin) {
-            // Super Admin dapat memantau dan memproses seluruh dokumen approval
-        } else {
-            // Bukan Super Admin dan tidak punya data karyawan
-            $query->whereRaw('1 = 0');
-        }
+        // Filter akses inbox: Super Admin melihat semua approval; user biasa melihat sesuai jabatan/penugasan
+        $this->applyInboxScope($query, $employee, $isSuperAdmin, $morphClasses);
 
         // Filter status
         if ($filterStatus === 'pending') {
@@ -129,34 +100,7 @@ class ApprovalInboxController extends Controller
         ];
 
         $baseQuery = DocumentApproval::query();
-        if ($employee) {
-            if (Schema::hasColumn('document_approvals', 'approver_emp_id')) {
-                $baseQuery->where(function ($q) use ($employee) {
-                    $q->where('approver_emp_id', $employee->id)
-                      ->orWhere(function ($sub) use ($employee) {
-                          $sub->whereNull('approver_emp_id')
-                              ->where('jabatan_id', $employee->jabatan_id);
-                      });
-                });
-            } else {
-                $baseQuery->where('jabatan_id', $employee->jabatan_id);
-            }
-
-            $baseQuery->where(function ($q) use ($employee, $morphClasses) {
-                foreach ($morphClasses as $class) {
-                    $q->orWhere(function ($sub) use ($employee, $class) {
-                        $sub->where('approvable_type', $class)
-                            ->whereHasMorph('approvable', [$class], function ($inner) use ($employee) {
-                                $inner->where('emp_id', '!=', $employee->id);
-                            });
-                    });
-                }
-            });
-        } elseif ($isSuperAdmin) {
-            // Super Admin menghitung semua dokumen approval
-        } else {
-            $baseQuery->whereRaw('1 = 0');
-        }
+        $this->applyInboxScope($baseQuery, $employee, $isSuperAdmin, $morphClasses);
 
         $stats['pending']  = (clone $baseQuery)->actionablePending()->count();
         $stats['approved'] = (clone $baseQuery)->where('status', 'approved')->count();
@@ -203,6 +147,47 @@ class ApprovalInboxController extends Controller
         $approval->reject($user, $request->notes);
 
         return back()->with('success', 'Penolakan berhasil diproses.');
+    }
+
+    /**
+     * Terapkan filter akses approval inbox:
+     * - Super Admin: tampilkan seluruh dokumen approval.
+     * - User biasa dengan data karyawan: tampilkan sesuai jabatan / penunjukan langsung (kecuali pengajuan sendiri).
+     */
+    protected function applyInboxScope($query, ?EmpData $employee, bool $isSuperAdmin, array $morphClasses): void
+    {
+        if ($isSuperAdmin) {
+            return;
+        }
+
+        if (!$employee) {
+            $query->whereRaw('1 = 0');
+            return;
+        }
+
+        if (Schema::hasColumn('document_approvals', 'approver_emp_id')) {
+            $query->where(function ($q) use ($employee) {
+                $q->where('approver_emp_id', $employee->id)
+                  ->orWhere(function ($sub) use ($employee) {
+                      $sub->whereNull('approver_emp_id')
+                          ->where('jabatan_id', $employee->jabatan_id);
+                  });
+            });
+        } else {
+            $query->where('jabatan_id', $employee->jabatan_id);
+        }
+
+        // Tidak tampilkan pengajuan diri sendiri
+        $query->where(function ($q) use ($employee, $morphClasses) {
+            foreach ($morphClasses as $class) {
+                $q->orWhere(function ($sub) use ($employee, $class) {
+                    $sub->where('approvable_type', $class)
+                        ->whereHasMorph('approvable', [$class], function ($inner) use ($employee) {
+                            $inner->where('emp_id', '!=', $employee->id);
+                        });
+                });
+            }
+        });
     }
 }
 

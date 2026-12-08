@@ -42,7 +42,6 @@
             // Filter Reaktif Client-Side (Instant 0ms, Tanpa Reload!)
             filterType: '{{ $filterType }}',
             filterStatus: '{{ $filterStatus }}',
-            scope: '{{ !empty($isApprover) ? $scope : 'my' }}',
             mobileTab: 'calendar', // 'calendar' or 'agenda'
 
             // Data Kalender & Bulan
@@ -74,7 +73,6 @@
             // Fungsi Cek Kelayakan Event Berdasarkan Filter Client-Side
             isEventVisible(ev) {
                 if (ev.status === 'cancelled') return false;
-                if (this.scope === 'my' && !ev.is_mine) return false;
                 if (this.filterType !== 'all' && ev.type !== this.filterType) return false;
                 if (this.filterStatus !== 'all') {
                     if (this.filterStatus === 'approved' && ev.status !== 'approved' && ev.status !== 'completed') return false;
@@ -300,7 +298,7 @@
                 </span>
             </div>
 
-            {{-- Baris 1: Navigasi Bulan (AJAX) + Scope Filter (Client-Side) --}}
+            {{-- Baris 1: Navigasi Bulan (AJAX) + Status Filter (Client-Side) --}}
             <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-3 sm:gap-4">
                 <!-- Navigasi Bulan (Responsif & AJAX) -->
                 <div class="flex items-center justify-between sm:justify-start gap-1.5 sm:gap-2 w-full sm:w-auto">
@@ -337,28 +335,8 @@
                     </button>
                 </div>
 
-                <!-- Right Controls: Scope & Status Dropdown (Client-Side Instant!) -->
+                <!-- Right Controls: Status Dropdown (Client-Side Instant!) -->
                 <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 sm:gap-3 w-full sm:w-auto">
-                    @if(!empty($isApprover))
-                        <!-- Scope Selector (Semua Tim vs Pengajuan Saya) - Hanya untuk Approver / Atasan -->
-                        <div class="inline-flex rounded-xl p-1 bg-gray-100 border border-gray-200/80 text-xs font-semibold w-full sm:w-auto">
-                            <button type="button"
-                                @click="scope = 'team'"
-                                :class="scope === 'team' ? 'bg-white text-blue-600 shadow-xs font-bold' : 'text-gray-600 hover:text-gray-900'"
-                                class="flex-1 sm:flex-initial px-3 py-1.5 rounded-lg transition text-center">
-                                <i class="fa-solid fa-users mr-1 text-[11px]"></i>
-                                Semua Tim
-                            </button>
-                            <button type="button"
-                                @click="scope = 'my'"
-                                :class="scope === 'my' ? 'bg-white text-blue-600 shadow-xs font-bold' : 'text-gray-600 hover:text-gray-900'"
-                                class="flex-1 sm:flex-initial px-3 py-1.5 rounded-lg transition text-center">
-                                <i class="fa-solid fa-user mr-1 text-[11px]"></i>
-                                Pengajuan Saya
-                            </button>
-                        </div>
-                    @endif
-
                     <!-- Filter Status Component (Client-Side Reaktif via x-model) -->
                     <div class="w-full sm:w-44">
                         <x-select-input
@@ -596,9 +574,6 @@
                                             <span class="w-1.5 h-1.5 rounded-full shrink-0" :class="ev.status_dot"></span>
                                             <i class="fa-solid text-[10px] shrink-0 opacity-80" :class="ev.type_icon"></i>
                                             <span class="truncate font-semibold">
-                                                <template x-if="scope === 'team'">
-                                                    <span x-text="ev.emp_name.split(' ')[0] + ': '"></span>
-                                                </template>
                                                 <span x-text="ev.type_label"></span>
                                             </span>
                                         </div>

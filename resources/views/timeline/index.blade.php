@@ -6,9 +6,9 @@
                     <span class="inline-flex items-center justify-center w-8 h-8 rounded-xl bg-blue-100 text-blue-600">
                         <i class="fa-solid fa-newspaper text-sm"></i>
                     </span>
-                    <span>Timeline Perusahaan</span>
+                    <span>Timeline Saya</span>
                 </h2>
-                <p class="text-xs text-gray-500 mt-0.5">Informasi kehadiran, cuti, dan izin rekan kerja.</p>
+                <p class="text-xs text-gray-500 mt-0.5">Informasi riwayat dan status pengajuan cuti, izin, dan sakit Anda.</p>
             </div>
 
             {{-- Quick Filter Chips --}}
@@ -46,7 +46,7 @@
                         <div>
                             <div class="text-xs font-medium text-blue-100">Hari ini • {{ \Carbon\Carbon::today()->translatedFormat('d F Y') }}</div>
                             <div class="text-sm font-bold mt-0.5">
-                                {{ $todayLeaveCount }} Rekan Kerja Sedang Izin / Cuti
+                                Anda memiliki {{ $todayLeaveCount }} pengajuan cuti / izin pada hari ini
                             </div>
                         </div>
                     </div>
@@ -81,9 +81,9 @@
                         </div>
                         <div class="text-xs text-amber-950 font-medium leading-relaxed pt-0.5">
                             @if($post['is_today'])
-                                Pada hari ini tanggal <span class="font-bold font-mono">{{ $post['date']->format('d/m/Y') }}</span>, terdapat {{ $post['count'] > 1 ? $post['count'] . ' karyawan yang melakukan izin / cuti antara lain :' : 'karyawan yang melakukan izin / cuti :' }}
+                                Pada hari ini tanggal <span class="font-bold font-mono">{{ $post['date']->format('d/m/Y') }}</span>, Anda memiliki pengajuan cuti / izin :
                             @else
-                                Pada tanggal <span class="font-bold font-mono">{{ $post['date']->format('d/m/Y') }}</span>, terdapat {{ $post['count'] > 1 ? $post['count'] . ' karyawan yang melakukan izin / cuti antara lain :' : 'karyawan yang melakukan izin / cuti :' }}
+                                Pada tanggal <span class="font-bold font-mono">{{ $post['date']->format('d/m/Y') }}</span>, Anda memiliki pengajuan cuti / izin :
                             @endif
                         </div>
                     </div>
@@ -113,7 +113,7 @@
                                         <span class="truncate">{{ $empItem['jabatan'] }}</span>
                                     </div>
 
-                                    {{-- Badges --}}
+                                    {{-- Badges & Status Approval --}}
                                     <div class="flex flex-wrap items-center gap-1.5 mt-2">
                                         @foreach($empItem['badges'] as $badge)
                                             <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border {{ $badge['badge_class'] }}">
@@ -121,6 +121,13 @@
                                                 <span>{{ $badge['label'] }}</span>
                                             </span>
                                         @endforeach
+
+                                        @if(!empty($empItem['status_badge']))
+                                            <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold border {{ $empItem['status_badge']['badge_class'] }}">
+                                                <i class="fa-solid {{ $empItem['status_badge']['icon'] }} text-[10px]"></i>
+                                                <span>{{ $empItem['status_badge']['label'] }}</span>
+                                            </span>
+                                        @endif
                                     </div>
                                 </div>
                             </div>
@@ -135,7 +142,7 @@
                     </div>
                     <h3 class="text-base font-bold text-gray-900">Belum Ada Aktivitas Timeline</h3>
                     <p class="text-xs text-gray-500 max-w-sm mx-auto mt-1 leading-relaxed">
-                        Saat ini belum ada pengajuan cuti atau izin yang disetujui (approved) dalam rentang waktu terbaru.
+                        Saat ini Anda belum memiliki pengajuan cuti, izin, atau sakit dalam rentang waktu terbaru.
                     </p>
                     <div class="mt-4 flex justify-center gap-2">
                         <a href="{{ route('leave.create') }}" class="inline-flex items-center px-3 py-1.5 rounded-xl bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 transition">
