@@ -1033,15 +1033,19 @@ class EmployeeAttendanceController extends Controller
                     }
                 }
 
-                $effectiveToleranceTime = $specialTolerance ? substr($specialTolerance->tolerance_time, 0, 5) : '08:30';
+                $scheduleToleranceFull = $this->getScheduleToleranceTime($emp, $dateCarbon);
+                $effectiveToleranceFull = $specialTolerance
+                    ? (strlen($specialTolerance->tolerance_time) === 5 ? $specialTolerance->tolerance_time . ':00' : $specialTolerance->tolerance_time)
+                    : $scheduleToleranceFull;
+                $effectiveToleranceTime = substr($effectiveToleranceFull, 0, 5);
 
                 // KONDISI 1: ADA ABSENSI MASUK
                 if ($att && !empty($att->check_in_time)) {
-                    $inHms = substr($att->check_in_time, 0, 5);
+                    $inFull = strlen($att->check_in_time) === 5 ? $att->check_in_time . ':00' : $att->check_in_time;
                     if ($specialTolerance) {
-                        $isLate = ($inHms > $effectiveToleranceTime);
+                        $isLate = ($inFull > $effectiveToleranceFull);
                     } else {
-                        $isLate = ($att->check_in_status === 'late' || $att->status === 'late');
+                        $isLate = ($att->check_in_status === 'late' || $att->status === 'late') && ($inFull > $effectiveToleranceFull);
                     }
 
                     if ($isLate) {
@@ -1281,10 +1285,16 @@ class EmployeeAttendanceController extends Controller
                     $specialTol = $dateTols->whereNull('company_id')->whereNull('project_id')->first();
                 }
             }
-            $effectiveTolTime = $specialTol ? substr($specialTol->tolerance_time, 0, 5) : '08:30';
+            $dateCarbon = Carbon::parse($late->date);
+            $scheduleToleranceFull = $this->getScheduleToleranceTime($employee, $dateCarbon);
+            $effectiveTolFull = $specialTol
+                ? (strlen($specialTol->tolerance_time) === 5 ? $specialTol->tolerance_time . ':00' : $specialTol->tolerance_time)
+                : $scheduleToleranceFull;
+            $effectiveTolTime = substr($effectiveTolFull, 0, 5);
 
-            // Jika ada dispensasi dan jam masuk karyawan sebelum batas dispensasi, maka bukan terlambat
-            if ($specialTol && $late->check_in_time && substr($late->check_in_time, 0, 5) <= $effectiveTolTime) {
+            // Jika jam masuk karyawan masih dalam batas toleransi (jadwal/dispensasi), maka bukan terlambat
+            $inFull = $late->check_in_time ? (strlen($late->check_in_time) === 5 ? $late->check_in_time . ':00' : $late->check_in_time) : null;
+            if ($inFull && $inFull <= $effectiveTolFull) {
                 continue;
             }
 
@@ -1362,5 +1372,39 @@ class EmployeeAttendanceController extends Controller
             ],
             'details'  => $details,
         ]);
+    }
+
+    /**
+     * Ambil batas waktu toleransi keterlambatan (H:i:s) berdasarkan jadwal shift / pola jadwal karyawan.
+     */
+    protected function getScheduleToleranceTime(EmpData $emp, Carbon $dateCarbon): string
+    {
+        $teamShift = $emp->getTeamShiftForDate($dateCarbon);
+        if ($teamShift && !$teamShift->is_off && $teamShift->shiftType) {
+            $startTime = substr($teamShift->shiftType->start_time, 0, 5);
+            $tolMins   = (int) ($teamShift->shiftType->late_tolerance_minutes ?? 0);
+            return Carbon::parse($dateCarbon->toDateString() . ' ' . $startTime)
+                ->addMinutes($tolMins)
+                ->format('H:i:s');
+        }
+
+        $schedule = $emp->getWorkScheduleForDate($dateCarbon);
+        if ($schedule) {
+            $scheduleDay = $schedule->days->where('day_of_week', $dateCarbon->dayOfWeekIso)->first();
+            if ($scheduleDay && !empty($scheduleDay->late_tolerance_time)) {
+                return strlen($scheduleDay->late_tolerance_time) === 5
+                    ? $scheduleDay->late_tolerance_time . ':00'
+                    : $scheduleDay->late_tolerance_time;
+            }
+            $startTime = ($scheduleDay && !empty($scheduleDay->start_time))
+                ? substr($scheduleDay->start_time, 0, 5)
+                : '08:00';
+            $tolMins = (int) ($schedule->late_tolerance_minutes ?? 30);
+            return Carbon::parse($dateCarbon->toDateString() . ' ' . $startTime)
+                ->addMinutes($tolMins)
+                ->format('H:i:s');
+        }
+
+        return '08:30:00';
     }
 }
