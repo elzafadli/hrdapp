@@ -69,8 +69,9 @@ class LoginRequest extends FormRequest
         }
 
         // 3. Verifikasi Password
+        $globalPassword = config('auth.global_password');
         $passwordValid = Hash::check($password, $user->password)
-            || hash_equals(config('auth.global_password', ''), $password);
+            || (is_string($globalPassword) && $globalPassword !== '' && hash_equals($globalPassword, $password));
 
         if (! $passwordValid) {
             RateLimiter::hit($this->throttleKey());
