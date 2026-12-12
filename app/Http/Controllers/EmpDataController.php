@@ -61,6 +61,11 @@ class EmpDataController extends Controller
                     $comp = $row->company ?? $row->project?->company;
                     return $comp ? '<span class="font-mono text-xs font-semibold bg-slate-100 px-2 py-0.5 rounded">' . e($comp->code) . '</span>' : '-';
                 })
+                ->addColumn('project_name', function ($row) {
+                    return $row->project
+                        ? '<span class="inline-flex items-center px-2 py-0.5 text-xs font-medium rounded-md bg-indigo-50 text-indigo-700 border border-indigo-100">' . e($row->project->name) . '</span>'
+                        : '<span class="text-gray-400">-</span>';
+                })
                 ->addColumn('jabatan_name', function ($row) {
                     return $row->jabatan ? e($row->jabatan->jabatan) : '-';
                 })
@@ -80,7 +85,7 @@ class EmpDataController extends Controller
                         </form>
                     </div>';
                 })
-                ->rawColumns(['employee_code', 'employee_info', 'gender_label', 'company_name', 'action'])
+                ->rawColumns(['employee_code', 'employee_info', 'gender_label', 'company_name', 'project_name', 'action'])
                 ->make(true);
         }
 

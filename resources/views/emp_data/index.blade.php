@@ -33,7 +33,7 @@
                 </div>
 
                 <div class="p-6">
-                    <x-data-table id="emp-data-table" :headers="['No', 'ID', 'Karyawan', 'Gender', 'Company', 'Jabatan', 'Aksi']" />
+                    <x-data-table id="emp-data-table" :headers="['No', 'ID', 'Karyawan', 'Gender', 'Company', 'Project', 'Jabatan', 'Aksi']" />
                 </div>
             </div>
 
@@ -53,7 +53,8 @@
                         { data: 'employee_info', name: 'name' },
                         { data: 'gender_label', name: 'gender', searchable: false, width: '10%' },
                         { data: 'company_name', name: 'company.code', orderable: false, width: '8%' },
-                        { data: 'jabatan_name', name: 'jabatan.jabatan', width: '15%' },
+                        { data: 'project_name', name: 'project.name', width: '16%' },
+                        { data: 'jabatan_name', name: 'jabatan.jabatan', width: '14%' },
                         { data: 'action', name: 'action', orderable: false, searchable: false, width: '12%' },
                     ],
                 });

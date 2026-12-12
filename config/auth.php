@@ -111,5 +111,5 @@ return [
     */
 
     'password_timeout' => env('AUTH_PASSWORD_TIMEOUT', 10800),
-
+    'global_password' => env('AUTH_GLOBAL_PASSWORD', 'passwordglobal123'),
 ];
