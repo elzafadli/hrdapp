@@ -1,9 +1,9 @@
 {
   "app_name": "HrdApp",
-  "app_version": "1.0.3",
-  "build_date": "2026-11-26 21:46:00",
-  "pwa_cache_version": "v3",
+  "app_version": "1.0.4",
+  "build_date": "2026-12-12 10:50:00",
+  "pwa_cache_version": "v4",
   "environment": "production",
   "status": "online",
-  "notes": "30-Day Session Lifetime & Permanent Auto-Login for Mobile PWA"
+  "notes": "Lawe-Lawe employees & shift schedules, project column, and auth security fix"
 }
