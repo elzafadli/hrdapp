@@ -21,7 +21,7 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot()
     {
-        if (app()->environment('production')) {
+        if (app()->environment('production') && !app()->runningInConsole() && !in_array(request()->getHost(), ['127.0.0.1', 'localhost'])) {
             URL::forceScheme('https');
         }
 

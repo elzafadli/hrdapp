@@ -223,7 +223,8 @@ class LatenessDeductionService
         $employees = EmpData::with('jabatan')->get();
 
         // Ambil presensi di rentang tanggal cut-off
-        $attendances = Attendance::whereBetween('date', [$startDate->toDateString(), $endDate->toDateString()])
+        $attendances = Attendance::with(['shiftType', 'workSchedule.days'])
+            ->whereBetween('date', [$startDate->toDateString(), $endDate->toDateString()])
             ->orderBy('date', 'asc')
             ->orderBy('check_in_time', 'asc')
             ->get()
@@ -250,16 +251,30 @@ class LatenessDeductionService
                 $specialTolerance = null;
 
                 if ($attDate) {
-                    $teamShift = $emp->getTeamShiftForDate($attDate);
-                    if ($teamShift && !$teamShift->is_off && $teamShift->shiftType) {
-                        $scheduleName = ($teamShift->team?->name ?? 'Tim Shift') . ' • ' . $teamShift->shiftType->name;
-                        $startTime = substr($teamShift->shiftType->start_time, 0, 5);
-                        $tolMin = (int) ($teamShift->shiftType->late_tolerance_minutes ?? 0);
+                    $mode = $att->schedule_mode ?? null;
+                    $resolvedShiftType = null;
+
+                    if ($mode === 'shift' || (!$mode && !empty($att->shift_type_id))) {
+                        $resolvedShiftType = $att->shiftType ?? $emp->getTeamShiftForDate($attDate)?->shiftType;
+                    } elseif ($mode !== 'regular' && empty($att->work_schedule_id)) {
+                        $teamShift = $emp->getTeamShiftForDate($attDate);
+                        if ($teamShift && !$teamShift->is_off && $teamShift->shiftType) {
+                            $resolvedShiftType = $teamShift->shiftType;
+                            $scheduleName = ($teamShift->team?->name ?? 'Tim Shift') . ' • ' . $resolvedShiftType->name;
+                        }
+                    }
+
+                    if ($resolvedShiftType) {
+                        if ($scheduleName === 'Reguler') {
+                            $scheduleName = 'Shift • ' . $resolvedShiftType->name;
+                        }
+                        $startTime = substr($resolvedShiftType->start_time, 0, 5);
+                        $tolMin = (int) ($resolvedShiftType->late_tolerance_minutes ?? 0);
                         $lateLimitFull = Carbon::parse($attDate->toDateString() . ' ' . $startTime)
                             ->addMinutes($tolMin)
                             ->format('H:i:s');
                     } else {
-                        $schedule = $emp->getWorkScheduleForDate($attDate) ?? WorkSchedule::getDefault();
+                        $schedule = ($att->workSchedule ?? $emp->getWorkScheduleForDate($attDate)) ?? WorkSchedule::getDefault();
                         if ($schedule) {
                             $scheduleName = $schedule->name;
                             $dayOfWeek = $attDate->dayOfWeekIso;

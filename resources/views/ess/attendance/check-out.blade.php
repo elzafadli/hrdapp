@@ -72,8 +72,10 @@
                         </span>
                     </div>
                     <div class="p-3.5 rounded-xl bg-blue-50/60 border border-blue-100">
-                        <span class="text-[11px] text-blue-600 block font-medium">Shift Selesai</span>
-                        <span class="text-sm font-bold text-blue-800 mt-0.5 block">
+                        <span class="text-[11px] text-blue-600 block font-medium"
+                              x-text="currentSchedule?.schedule_mode === 'shift' ? 'Shift Selesai' : 'Pulang Reguler'">Shift Selesai</span>
+                        <span class="text-sm font-bold text-blue-800 mt-0.5 block"
+                              x-text="(currentSchedule?.end_time || '{{ $shift['end_time'] }}') + ' WITA'">
                             {{ $shift['end_time'] }} WITA
                         </span>
                     </div>
@@ -106,19 +108,61 @@
                             <div class="flex items-start gap-2 min-w-0 flex-1">
                                 <i class="fa-solid fa-building text-rose-600 text-xs mt-1 shrink-0"></i>
                                 <div class="min-w-0 flex-1">
-                                    <span class="text-xs font-bold text-gray-800 break-words block">{{ $officeSetting->office_name ?? 'Kantor Pusat' }}</span>
-                                    @if(isset($officeSetting->project) && $officeSetting->project)
-                                        <span class="text-[10px] text-rose-600 font-semibold break-words block">• Proyek: {{ $officeSetting->project->name }}</span>
-                                    @elseif(isset($officeSetting->company) && $officeSetting->company)
-                                        <span class="text-[10px] text-gray-500 font-medium break-words block">• {{ $officeSetting->company->name }}</span>
-                                    @endif
+                                    <span class="text-xs font-bold text-gray-800 break-words block" x-text="officeName">{{ $officeSetting->office_name ?? 'Kantor Pusat' }}</span>
+                                    <span x-show="officeSubLabel" class="text-[10px] text-rose-600 font-semibold break-words block" x-text="officeSubLabel"></span>
                                 </div>
                             </div>
                             <div class="flex items-center gap-1.5 text-xs text-gray-500 font-medium shrink-0 ml-auto sm:ml-0">
                                 <i class="fa-solid fa-bullseye text-rose-600"></i>
-                                <span>Radius: <strong class="text-gray-800">{{ $officeSetting->radius_meters ?? 100 }} m</strong></span>
+                                <span>Radius: <strong class="text-gray-800" x-text="officeRadius + ' m'">{{ $officeSetting->radius_meters ?? 100 }} m</strong></span>
                             </div>
                         </div>
+
+                        <!-- Pilihan / Info Multi-Lokasi (Auto-Detect + Switch Manual) -->
+                        <template x-if="locations.length > 1">
+                            <div class="space-y-2 pt-0.5">
+                                <div class="flex items-center justify-between gap-2 text-[11px]">
+                                    <span class="font-semibold text-gray-600 flex items-center gap-1.5">
+                                        <i class="fa-solid fa-hand-pointer text-rose-600 text-[10px]"></i>
+                                        <span>Pilih Lokasi Presensi</span>
+                                    </span>
+                                    <span x-show="!manualLocationSelected" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 text-[10px] font-semibold border border-rose-200/70">
+                                        <i class="fa-solid fa-wand-magic-sparkles text-[9px]"></i>
+                                        Otomatis
+                                    </span>
+                                    <button type="button" x-show="manualLocationSelected" @click="manualLocationSelected = false; updateRadiusStatus()"
+                                        class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-700 text-[10px] font-semibold transition cursor-pointer">
+                                        <i class="fa-solid fa-rotate-left text-[9px]"></i>
+                                        Reset Otomatis
+                                    </button>
+                                </div>
+                                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                    <template x-for="loc in locations" :key="loc.id ?? loc.office_name">
+                                        <button type="button" @click="selectLocation(loc, true)"
+                                            :class="selectedLocationId === loc.id
+                                                ? 'bg-rose-600 text-white border-rose-600 shadow-sm ring-2 ring-rose-200'
+                                                : 'bg-white text-gray-700 border-gray-300 hover:border-rose-400 hover:bg-rose-50/40 shadow-2xs'"
+                                            class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border text-left transition active:scale-[0.99] cursor-pointer">
+                                            <div class="flex items-center gap-2 min-w-0">
+                                                <i :class="selectedLocationId === loc.id ? 'fa-solid fa-circle-check text-white' : 'fa-regular fa-circle text-gray-400'"
+                                                   class="text-sm shrink-0"></i>
+                                                <div class="min-w-0">
+                                                    <span class="text-xs font-bold block truncate" x-text="loc.office_name"></span>
+                                                    <span x-show="loc.formattedDistance"
+                                                          :class="selectedLocationId === loc.id ? 'text-rose-100' : 'text-gray-500'"
+                                                          class="text-[10px] block" x-text="'Jarak: ' + loc.formattedDistance"></span>
+                                                </div>
+                                            </div>
+                                            <span x-show="loc.isWithinRadius"
+                                                  :class="selectedLocationId === loc.id ? 'bg-emerald-400/25 text-white border-emerald-200/40' : 'bg-emerald-50 text-emerald-700 border-emerald-200'"
+                                                  class="px-1.5 py-0.5 rounded-md border text-[9px] font-bold shrink-0">
+                                                Masuk Radius
+                                            </span>
+                                        </button>
+                                    </template>
+                                </div>
+                            </div>
+                        </template>
 
                         <!-- Status Validasi Radius Real-Time -->
                         <div>
@@ -135,7 +179,7 @@
                                 <div>
                                     <span class="font-bold block">Dalam Radius Presensi</span>
                                     <span class="text-[11px] text-emerald-700">
-                                        Jarak Anda <strong x-text="formattedDistance"></strong> dari {{ $officeSetting->office_name ?? 'Kantor' }} (Maks. {{ $officeSetting->radius_meters ?? 100 }} m). Presensi diizinkan.
+                                        Jarak Anda <strong x-text="formattedDistance"></strong> dari <span x-text="officeName"></span> (Maks. <span x-text="officeRadius"></span> m). Presensi diizinkan.
                                     </span>
                                 </div>
                             </div>
@@ -147,7 +191,7 @@
                                 <div>
                                     <span class="font-bold block">Di Luar Batas Radius</span>
                                     <span class="text-[11px] text-amber-700">
-                                        Jarak Anda <strong x-text="formattedDistance"></strong> dari kantor (Maks. {{ $officeSetting->radius_meters ?? 100 }} m). Presensi diizinkan dengan toleransi, pastikan mengisi alasan pada catatan.
+                                        Jarak Anda <strong x-text="formattedDistance"></strong> dari <span x-text="officeName"></span> (Maks. <span x-text="officeRadius"></span> m). Presensi diizinkan dengan toleransi, pastikan mengisi alasan pada catatan.
                                     </span>
                                 </div>
                             </div>
@@ -159,7 +203,7 @@
                                 <div>
                                     <span class="font-bold block">Di Luar Batas Radius Presensi</span>
                                     <span class="text-[11px] text-rose-700">
-                                        Jarak Anda <strong x-text="formattedDistance"></strong> dari kantor. Presensi hanya diizinkan dalam radius maksimal {{ $officeSetting->radius_meters ?? 100 }} meter dari {{ $officeSetting->office_name ?? 'Kantor' }}.
+                                        Jarak Anda <strong x-text="formattedDistance"></strong> dari <span x-text="officeName"></span>. Presensi hanya diizinkan dalam radius maksimal <span x-text="officeRadius"></span> meter dari <span x-text="officeName"></span>.
                                     </span>
                                 </div>
                             </div>
@@ -181,7 +225,7 @@
                             @if($todayAttendance->check_out_distance !== null)
                                 <div class="pt-1.5 border-t border-emerald-200/60 text-[11px] text-emerald-700 flex items-center gap-1.5">
                                     <i class="fa-solid fa-location-crosshairs text-emerald-600"></i>
-                                    <span>Jarak saat kepulangan: <strong>{{ number_format($todayAttendance->check_out_distance, 0) }} meter</strong> dari {{ $officeSetting->office_name ?? 'Kantor' }}.</span>
+                                    <span>Jarak saat kepulangan: <strong>{{ number_format($todayAttendance->check_out_distance, 0) }} meter</strong> dari {{ $todayAttendance->check_out_location_name ?? ($officeSetting->office_name ?? 'Kantor') }}.</span>
                                 </div>
                             @endif
                         </div>
@@ -442,8 +486,17 @@
                 photoData: null,
                 mediaStream: null,
 
-                // Setting Titik Kantor & Radius Geolocation
+                // Setting Titik Kantor & Multi-Lokasi Geolocation
+                currentSchedule: @json($shift),
+                locations: @json($locationOptions ?? []),
+                selectedLocationId: {{ $officeSetting->id ?? 'null' }},
+                manualLocationSelected: false,
                 officeName: @json($officeSetting->office_name ?? 'Kantor Pusat'),
+                officeSubLabel: @json(
+                    (isset($officeSetting->project) && $officeSetting->project)
+                        ? '• Proyek: ' . $officeSetting->project->name
+                        : ((isset($officeSetting->company) && $officeSetting->company) ? '• ' . $officeSetting->company->name : '')
+                ),
                 officeLat: {{ (float) ($officeSetting->latitude ?? 0) }},
                 officeLng: {{ (float) ($officeSetting->longitude ?? 0) }},
                 officeRadius: {{ (int) ($officeSetting->radius_meters ?? 100) }},
@@ -484,14 +537,63 @@
                     return Math.round(R * c);
                 },
 
+                formatDist(d) {
+                    if (d === null || d === undefined) return '';
+                    return d < 1000 ? `${d} meter` : `${(d / 1000).toFixed(2)} km`;
+                },
+
+                selectLocation(loc, isManual = false) {
+                    if (!loc) return;
+                    if (isManual) this.manualLocationSelected = true;
+                    this.selectedLocationId = loc.id ?? null;
+                    this.officeName = loc.office_name || 'Kantor Pusat';
+                    this.officeSubLabel = loc.project_name
+                        ? `• Proyek: ${loc.project_name}`
+                        : (loc.company_name ? `• ${loc.company_name}` : '');
+                    this.officeLat = Number(loc.latitude || 0);
+                    this.officeLng = Number(loc.longitude || 0);
+                    this.officeRadius = Number(loc.radius_meters || 100);
+                    this.allowOutsideRadius = Boolean(loc.allow_outside_radius);
+                    this.distance = loc.distance ?? null;
+                    this.formattedDistance = loc.formattedDistance || '';
+                    this.isWithinRadius = loc.isWithinRadius ?? null;
+                    if (loc.schedule) {
+                        this.currentSchedule = loc.schedule;
+                    }
+                },
+
                 updateRadiusStatus() {
+                    if (this.latitude && this.longitude && this.locations.length > 0) {
+                        this.locations = this.locations.map(loc => {
+                            const d = (loc.latitude && loc.longitude)
+                                ? this.calculateDistance(this.latitude, this.longitude, loc.latitude, loc.longitude)
+                                : null;
+                            return {
+                                ...loc,
+                                distance: d,
+                                formattedDistance: this.formatDist(d),
+                                isWithinRadius: d !== null ? d <= Number(loc.radius_meters || 100) : null,
+                            };
+                        });
+
+                        let target = null;
+                        if (this.manualLocationSelected) {
+                            target = this.locations.find(l => l.id === this.selectedLocationId);
+                        }
+                        if (!target) {
+                            target = this.locations.find(l => l.isWithinRadius)
+                                || this.locations.filter(l => l.distance !== null).sort((a, b) => a.distance - b.distance)[0]
+                                || this.locations[0];
+                        }
+                        if (target) {
+                            this.selectLocation(target, false);
+                            return;
+                        }
+                    }
+
                     if (this.latitude && this.longitude && this.officeLat && this.officeLng) {
                         this.distance = this.calculateDistance(this.latitude, this.longitude, this.officeLat, this.officeLng);
-                        if (this.distance < 1000) {
-                            this.formattedDistance = `${this.distance} meter`;
-                        } else {
-                            this.formattedDistance = `${(this.distance / 1000).toFixed(2)} km`;
-                        }
+                        this.formattedDistance = this.formatDist(this.distance);
                         this.isWithinRadius = this.distance <= this.officeRadius;
                     } else {
                         this.distance = null;
@@ -682,6 +784,7 @@
                                 'X-CSRF-TOKEN': token
                             },
                             body: JSON.stringify({
+                                attendance_setting_id: this.selectedLocationId,
                                 latitude: this.latitude,
                                 longitude: this.longitude,
                                 notes: this.notes,

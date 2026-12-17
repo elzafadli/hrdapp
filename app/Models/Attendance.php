@@ -15,11 +15,16 @@ class Attendance extends Model
 
     protected $fillable = [
         'emp_id',
+        'attendance_setting_id',
+        'schedule_mode',
+        'shift_type_id',
+        'work_schedule_id',
         'date',
         'check_in_time',
         'check_in_lat',
         'check_in_lng',
         'check_in_distance',
+        'check_in_location_name',
         'check_in_status',
         'check_in_notes',
         'check_in_photo',
@@ -27,6 +32,7 @@ class Attendance extends Model
         'check_out_lat',
         'check_out_lng',
         'check_out_distance',
+        'check_out_location_name',
         'check_out_status',
         'check_out_notes',
         'check_out_photo',
@@ -48,6 +54,21 @@ class Attendance extends Model
     public function employee(): BelongsTo
     {
         return $this->belongsTo(EmpData::class, 'emp_id');
+    }
+
+    public function attendanceSetting(): BelongsTo
+    {
+        return $this->belongsTo(AttendanceSetting::class, 'attendance_setting_id');
+    }
+
+    public function shiftType(): BelongsTo
+    {
+        return $this->belongsTo(ShiftType::class, 'shift_type_id');
+    }
+
+    public function workSchedule(): BelongsTo
+    {
+        return $this->belongsTo(WorkSchedule::class, 'work_schedule_id');
     }
 
     /**

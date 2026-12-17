@@ -195,6 +195,14 @@ class EmployeeAttendanceController extends Controller
         $dispTag = "[Dispensasi: {$reason} s/d " . substr($toleranceTime, 0, 5) . "]";
 
         foreach ($attendances as $att) {
+            // Jangan paksa tandai terlambat jika karyawan sedang jadwal shift (mis. Shift Malam 20:00) saat reproses toleransi pagi
+            if (($att->schedule_mode ?? null) === 'shift' && $att->shiftType) {
+                $shiftStart = substr($att->shiftType->start_time, 0, 5) . ':00';
+                if ($shiftStart > $toleranceTime) {
+                    continue;
+                }
+            }
+
             $checkIn = strlen($att->check_in_time) === 5 ? "{$att->check_in_time}:00" : $att->check_in_time;
             $changed = false;
 
@@ -927,6 +935,7 @@ class EmployeeAttendanceController extends Controller
                 $dateStr = $currentDate->toDateString();
                 $dayOfWeek = $currentDate->dayOfWeekIso; // 1 = Senin, ..., 7 = Minggu
                 $isHoliday = in_array($dateStr, $holidayDates);
+                $att = $empAttsByDate->get($dateStr);
 
                 // Cek apakah ada jadwal Shift Tim pada tanggal ini
                 $teamScheduleForDate = null;
@@ -938,7 +947,10 @@ class EmployeeAttendanceController extends Controller
                     }
                 }
 
-                if ($teamScheduleForDate) {
+                // Jika karyawan absen di kantor (schedule_mode === 'regular'), ikuti hari kerja reguler
+                if ($att && ($att->schedule_mode ?? null) === 'regular') {
+                    $isWorkDay = !$isHoliday && !empty($workDaysMap[$dayOfWeek]);
+                } elseif ($teamScheduleForDate) {
                     $isWorkDay = !$teamScheduleForDate->is_off && $teamScheduleForDate->shiftType !== null;
                 } else {
                     $isWorkDay = !$isHoliday && !empty($workDaysMap[$dayOfWeek]);
@@ -952,7 +964,6 @@ class EmployeeAttendanceController extends Controller
                 $workingDays++;
                 $processedDates[] = $dateStr;
                 $dateCarbon = $currentDate->copy();
-                $att = $empAttsByDate->get($dateStr);
 
                 // Cek pengajuan izin / cuti / sakit pada tanggal ini
                 $leaveDateRecord = $empLeaves->get($dateStr);
@@ -1033,7 +1044,7 @@ class EmployeeAttendanceController extends Controller
                     }
                 }
 
-                $scheduleToleranceFull = $this->getScheduleToleranceTime($emp, $dateCarbon);
+                $scheduleToleranceFull = $this->getScheduleToleranceTime($emp, $dateCarbon, $att);
                 $effectiveToleranceFull = $specialTolerance
                     ? (strlen($specialTolerance->tolerance_time) === 5 ? $specialTolerance->tolerance_time . ':00' : $specialTolerance->tolerance_time)
                     : $scheduleToleranceFull;
@@ -1084,6 +1095,8 @@ class EmployeeAttendanceController extends Controller
                         'has_clarification' => $hasClarification,
                         'check_in_time'     => substr($att->check_in_time, 0, 5),
                         'check_out_time'    => $att->check_out_time ? substr($att->check_out_time, 0, 5) : '-',
+                        'check_in_location' => $att->check_in_location_name ?? null,
+                        'check_out_location'=> $att->check_out_location_name ?? null,
                         'photo_url'         => $att->check_in_photo_url,
                         'check_out_photo'   => $att->check_out_photo_url,
                         'attachment_url'    => $attachmentUrl,
@@ -1177,6 +1190,8 @@ class EmployeeAttendanceController extends Controller
                         'has_clarification' => false,
                         'check_in_time'     => substr($att->check_in_time, 0, 5),
                         'check_out_time'    => $att->check_out_time ? substr($att->check_out_time, 0, 5) : '-',
+                        'check_in_location' => $att->check_in_location_name ?? null,
+                        'check_out_location'=> $att->check_out_location_name ?? null,
                         'photo_url'         => $att->check_in_photo_url,
                         'check_out_photo'   => $att->check_out_photo_url,
                         'attachment_url'    => null,
@@ -1286,7 +1301,7 @@ class EmployeeAttendanceController extends Controller
                 }
             }
             $dateCarbon = Carbon::parse($late->date);
-            $scheduleToleranceFull = $this->getScheduleToleranceTime($employee, $dateCarbon);
+            $scheduleToleranceFull = $this->getScheduleToleranceTime($employee, $dateCarbon, $late);
             $effectiveTolFull = $specialTol
                 ? (strlen($specialTol->tolerance_time) === 5 ? $specialTol->tolerance_time . ':00' : $specialTol->tolerance_time)
                 : $scheduleToleranceFull;
@@ -1358,6 +1373,8 @@ class EmployeeAttendanceController extends Controller
                 'status_badge'      => $statusBadge,
                 'has_clarification' => $hasClarification,
                 'check_in_time'     => $late->check_in_time ? substr($late->check_in_time, 0, 5) : '-',
+                'check_in_location' => $late->check_in_location_name ?? null,
+                'check_out_location'=> $late->check_out_location_name ?? null,
                 'photo_url'         => $late->check_in_photo_url,
                 'check_out_photo'   => $late->check_out_photo_url,
                 'attachment_url'    => $attachmentUrl,
@@ -1375,20 +1392,36 @@ class EmployeeAttendanceController extends Controller
     }
 
     /**
-     * Ambil batas waktu toleransi keterlambatan (H:i:s) berdasarkan jadwal shift / pola jadwal karyawan.
+     * Ambil batas waktu toleransi keterlambatan (H:i:s) berdasarkan jadwal aktual pada record presensi
+     * (jika tersedia schedule_mode/shift_type_id/work_schedule_id) atau fallback ke jadwal karyawan.
      */
-    protected function getScheduleToleranceTime(EmpData $emp, Carbon $dateCarbon): string
+    protected function getScheduleToleranceTime(EmpData $emp, Carbon $dateCarbon, ?Attendance $att = null): string
     {
-        $teamShift = $emp->getTeamShiftForDate($dateCarbon);
-        if ($teamShift && !$teamShift->is_off && $teamShift->shiftType) {
-            $startTime = substr($teamShift->shiftType->start_time, 0, 5);
-            $tolMins   = (int) ($teamShift->shiftType->late_tolerance_minutes ?? 0);
-            return Carbon::parse($dateCarbon->toDateString() . ' ' . $startTime)
-                ->addMinutes($tolMins)
-                ->format('H:i:s');
+        $mode = $att?->schedule_mode;
+
+        if ($mode === 'shift' || (!$mode && $att && !empty($att->shift_type_id))) {
+            $shiftType = $att->shiftType ?? $emp->getTeamShiftForDate($dateCarbon)?->shiftType;
+            if ($shiftType) {
+                $startTime = substr($shiftType->start_time, 0, 5);
+                $tolMins   = (int) ($shiftType->late_tolerance_minutes ?? 0);
+                return Carbon::parse($dateCarbon->toDateString() . ' ' . $startTime)
+                    ->addMinutes($tolMins)
+                    ->format('H:i:s');
+            }
         }
 
-        $schedule = $emp->getWorkScheduleForDate($dateCarbon);
+        if ($mode !== 'regular' && !$att?->work_schedule_id) {
+            $teamShift = $emp->getTeamShiftForDate($dateCarbon);
+            if ($teamShift && !$teamShift->is_off && $teamShift->shiftType) {
+                $startTime = substr($teamShift->shiftType->start_time, 0, 5);
+                $tolMins   = (int) ($teamShift->shiftType->late_tolerance_minutes ?? 0);
+                return Carbon::parse($dateCarbon->toDateString() . ' ' . $startTime)
+                    ->addMinutes($tolMins)
+                    ->format('H:i:s');
+            }
+        }
+
+        $schedule = ($att && $att->workSchedule) ? $att->workSchedule : $emp->getWorkScheduleForDate($dateCarbon);
         if ($schedule) {
             $scheduleDay = $schedule->days->where('day_of_week', $dateCarbon->dayOfWeekIso)->first();
             if ($scheduleDay && !empty($scheduleDay->late_tolerance_time)) {

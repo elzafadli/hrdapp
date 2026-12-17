@@ -654,11 +654,18 @@
 
                                             {{-- Jam Masuk & Catatan --}}
                                             <td class="px-4 py-3 text-gray-600">
-                                                <div class="flex items-center gap-2">
+                                                <div class="flex items-center gap-2 flex-wrap">
                                                     <template x-if="item.check_in_time && item.check_in_time !== '-'">
                                                         <span :class="item.is_late ? 'text-amber-700 bg-amber-50 font-bold' : 'text-blue-700 bg-blue-50 font-semibold'"
                                                               class="font-mono text-xs px-1.5 py-0.5 rounded"
                                                               x-text="item.check_in_time"></span>
+                                                    </template>
+                                                    <template x-if="item.check_in_location">
+                                                        <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200 text-[10px] font-semibold"
+                                                              :title="'Lokasi Presensi Masuk: ' + item.check_in_location">
+                                                            <i class="fa-solid fa-location-dot text-blue-500 text-[9px]"></i>
+                                                            <span x-text="item.check_in_location"></span>
+                                                        </span>
                                                     </template>
                                                     <template x-if="!item.check_in_time || item.check_in_time === '-'">
                                                         <span class="font-mono text-xs text-gray-400 bg-gray-100 px-1.5 py-0.5 rounded">-</span>

@@ -32,9 +32,11 @@ class AttendanceController extends Controller
     }
 
     /**
-     * Dapatkan informasi shift hari ini untuk karyawan.
+     * Dapatkan informasi shift/jadwal kerja hari ini untuk karyawan berdasarkan lokasi presensi.
+     * - Lokasi proyek/shift -> prioritaskan jadwal Tim Shift.
+     * - Lokasi kantor pusat (tanpa project_id) -> gunakan jadwal Reguler (WorkSchedule).
      */
-    protected function getTodayShift($employee, $date = null)
+    protected function getTodayShift($employee, $date = null, ?AttendanceSetting $officeSetting = null)
     {
         $targetDate = $date ? Carbon::parse($date) : Carbon::today();
         $isHoliday = Holiday::isHoliday($targetDate);
@@ -49,11 +51,17 @@ class AttendanceController extends Controller
                 'late_tolerance_time'    => $isWorkDayFallback ? '08:30' : null,
                 'is_work_day'            => $isWorkDayFallback,
                 'label'                  => $isHoliday ? 'Libur Nasional' : (!$isWorkDayFallback ? 'Day Off (Hari Libur)' : 'Reguler • 08:00 - 17:00'),
+                'schedule_mode'          => 'regular',
+                'shift_type_id'          => null,
+                'work_schedule_id'       => null,
             ];
         }
 
+        // Lokasi kantor reguler (bukan lokasi proyek/shift) -> paksa ikut jadwal Reguler
+        $allowTeamShift = $officeSetting === null || $officeSetting->isShiftLocation();
+
         // Prioritas 1: Cek apakah karyawan memiliki jadwal shift dari Tim Shift pada tanggal ini
-        $teamShift = $employee->getTeamShiftForDate($targetDate);
+        $teamShift = $allowTeamShift ? $employee->getTeamShiftForDate($targetDate) : null;
         if ($teamShift) {
             $teamName = $teamShift->team?->name ?? 'Tim Shift';
             if ($teamShift->is_off || !$teamShift->shiftType) {
@@ -65,6 +73,9 @@ class AttendanceController extends Controller
                     'late_tolerance_time'    => null,
                     'is_work_day'            => false,
                     'label'                  => $teamName . ' • Day Off (Tidak Bertugas)',
+                    'schedule_mode'          => 'shift',
+                    'shift_type_id'          => null,
+                    'work_schedule_id'       => null,
                 ];
             }
 
@@ -82,6 +93,9 @@ class AttendanceController extends Controller
                 'late_tolerance_time'    => $tolTime,
                 'is_work_day'            => true,
                 'label'                  => "{$teamName} • {$shiftType->name} ({$startTime} - {$endTime})",
+                'schedule_mode'          => 'shift',
+                'shift_type_id'          => $shiftType->id,
+                'work_schedule_id'       => null,
             ];
         }
 
@@ -121,6 +135,9 @@ class AttendanceController extends Controller
             'late_tolerance_time'    => $lateToleranceTime,
             'is_work_day'            => $isWorkDay,
             'label'                  => $shiftLabel,
+            'schedule_mode'          => 'regular',
+            'shift_type_id'          => null,
+            'work_schedule_id'       => $schedule?->id,
         ];
     }
 
@@ -140,21 +157,89 @@ class AttendanceController extends Controller
     }
 
     /**
+     * Tentukan lokasi presensi terbaik dari daftar lokasi yang diizinkan untuk karyawan.
+     */
+    protected function resolveAttendanceLocation($employee, ?float $lat, ?float $lng, $selectedSettingId = null): array
+    {
+        $allowedSettings = AttendanceSetting::getAllowedSettingsForEmployee($employee);
+        $selected = $selectedSettingId
+            ? $allowedSettings->firstWhere('id', (int) $selectedSettingId)
+            : null;
+
+        if ($lat === null || $lng === null) {
+            return [
+                'setting'  => $selected ?? $allowedSettings->first(),
+                'distance' => null,
+            ];
+        }
+
+        $candidates = $allowedSettings->map(function ($setting) use ($lat, $lng) {
+            $dist = ($setting->latitude !== null && $setting->longitude !== null)
+                ? $this->calculateDistance($lat, $lng, (float) $setting->latitude, (float) $setting->longitude)
+                : null;
+
+            return [
+                'setting'   => $setting,
+                'distance'  => $dist,
+                'in_radius' => $dist !== null && $dist <= (int) $setting->radius_meters,
+            ];
+        });
+
+        // 1. Prioritaskan lokasi yang dipilih user jika masuk dalam radius
+        if ($selected) {
+            $selectedCandidate = $candidates->first(fn($c) => $c['setting']->id === $selected->id);
+            if ($selectedCandidate && $selectedCandidate['in_radius']) {
+                return ['setting' => $selectedCandidate['setting'], 'distance' => $selectedCandidate['distance']];
+            }
+        }
+
+        // 2. Jika tidak, cari lokasi manapun yang masuk dalam radius (proyek/shift lebih dulu, lalu Kantor Pusat)
+        $inRadius = $candidates->first(fn($c) => $c['in_radius']);
+        if ($inRadius) {
+            return ['setting' => $inRadius['setting'], 'distance' => $inRadius['distance']];
+        }
+
+        // 3. Jika semua di luar radius, gunakan lokasi pilihan user atau yang jaraknya paling dekat
+        if ($selected) {
+            $selectedCandidate = $candidates->first(fn($c) => $c['setting']->id === $selected->id);
+            if ($selectedCandidate) {
+                return ['setting' => $selectedCandidate['setting'], 'distance' => $selectedCandidate['distance']];
+            }
+        }
+
+        $closest = $candidates->filter(fn($c) => $c['distance'] !== null)->sortBy('distance')->first();
+        if ($closest) {
+            return ['setting' => $closest['setting'], 'distance' => $closest['distance']];
+        }
+
+        return [
+            'setting'  => $allowedSettings->first(),
+            'distance' => null,
+        ];
+    }
+
+    /**
      * Tampilan Halaman Presensi Masuk (Check-In).
      */
     public function checkInView(Request $request)
     {
         $employee = $this->getEmployee();
         $today = Carbon::today()->toDateString();
-        $shift = $this->getTodayShift($employee);
-        $officeSetting = AttendanceSetting::getSettingForEmployee($employee);
+        $allowedSettings = AttendanceSetting::getAllowedSettingsForEmployee($employee);
+        $officeSetting = $allowedSettings->first();
+        $shift = $this->getTodayShift($employee, null, $officeSetting);
+        $locationOptions = $allowedSettings->map(function ($setting) use ($employee) {
+            return array_merge($setting->toLocationOption(), [
+                'schedule' => $this->getTodayShift($employee, null, $setting),
+            ]);
+        })->values();
 
         $todayAttendance = null;
         if ($employee && Schema::hasTable('attendances')) {
             $todayAttendance = Attendance::where('emp_id', $employee->id)->where('date', $today)->first();
         }
 
-        return view('ess.attendance.check-in', compact('employee', 'shift', 'officeSetting', 'todayAttendance'));
+        return view('ess.attendance.check-in', compact('employee', 'shift', 'officeSetting', 'locationOptions', 'todayAttendance'));
     }
 
     /**
@@ -164,15 +249,21 @@ class AttendanceController extends Controller
     {
         $employee = $this->getEmployee();
         $today = Carbon::today()->toDateString();
-        $shift = $this->getTodayShift($employee);
-        $officeSetting = AttendanceSetting::getSettingForEmployee($employee);
+        $allowedSettings = AttendanceSetting::getAllowedSettingsForEmployee($employee);
+        $officeSetting = $allowedSettings->first();
+        $shift = $this->getTodayShift($employee, null, $officeSetting);
+        $locationOptions = $allowedSettings->map(function ($setting) use ($employee) {
+            return array_merge($setting->toLocationOption(), [
+                'schedule' => $this->getTodayShift($employee, null, $setting),
+            ]);
+        })->values();
 
         $todayAttendance = null;
         if ($employee && Schema::hasTable('attendances')) {
             $todayAttendance = Attendance::where('emp_id', $employee->id)->where('date', $today)->first();
         }
 
-        return view('ess.attendance.check-out', compact('employee', 'shift', 'officeSetting', 'todayAttendance'));
+        return view('ess.attendance.check-out', compact('employee', 'shift', 'officeSetting', 'locationOptions', 'todayAttendance'));
     }
 
     /**
@@ -263,7 +354,33 @@ class AttendanceController extends Controller
         $lat = $request->filled('latitude') ? (float) $request->input('latitude') : null;
         $lng = $request->filled('longitude') ? (float) $request->input('longitude') : null;
 
-        $shift = $this->getTodayShift($employee);
+        $attendance = Attendance::firstOrNew([
+            'emp_id' => $employee->id,
+            'date'   => $today,
+        ]);
+
+        if ($attendance->check_in_time) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Anda sudah melakukan presensi masuk hari ini pada pukul ' . substr($attendance->check_in_time, 0, 5) . '.',
+            ], 422);
+        }
+
+        // Kalkulasi jarak GPS terhadap daftar lokasi yang diizinkan (Proyek/Shift + Kantor Pusat)
+        $resolved = $this->resolveAttendanceLocation($employee, $lat, $lng, $request->input('attendance_setting_id'));
+        $officeSetting = $resolved['setting'];
+        $distance = $resolved['distance'];
+
+        // Validasi pembatasan radius presensi jika tidak mengizinkan presensi di luar radius
+        if ($officeSetting && !$officeSetting->allow_outside_radius && $distance !== null && $distance > $officeSetting->radius_meters) {
+            return response()->json([
+                'success' => false,
+                'message' => "Posisi Anda berada di luar radius presensi ({$distance} meter dari {$officeSetting->office_name}, batas maksimal {$officeSetting->radius_meters} meter).",
+            ], 422);
+        }
+
+        // Tentukan jadwal kerja berdasarkan lokasi presensi (Proyek -> Shift Tim, Kantor Pusat -> Reguler)
+        $shift = $this->getTodayShift($employee, null, $officeSetting);
         $shiftStart = Carbon::parse($today . ' ' . $shift['start_time']);
         $lateLimitTime = !empty($shift['late_tolerance_time']) ? $shift['late_tolerance_time'] : '08:30';
 
@@ -278,37 +395,26 @@ class AttendanceController extends Controller
         // Terlambat jika melewati batas jam toleransi keterlambatan (misal 08:30 atau batas toleransi khusus)
         $isLate = $now->gt($toleranceLimit);
 
-        $attendance = Attendance::firstOrNew([
-            'emp_id' => $employee->id,
-            'date'   => $today,
-        ]);
-
-        if ($attendance->check_in_time) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Anda sudah melakukan presensi masuk hari ini pada pukul ' . substr($attendance->check_in_time, 0, 5) . '.',
-            ], 422);
+        if (Schema::hasColumn('attendances', 'attendance_setting_id')) {
+            $attendance->attendance_setting_id = $officeSetting?->id;
         }
-
-        // Kalkulasi jarak GPS terhadap titik kantor & radius
-        $officeSetting = AttendanceSetting::getSettingForEmployee($employee);
-        $distance = null;
-        if ($officeSetting && $lat !== null && $lng !== null && $officeSetting->latitude !== null && $officeSetting->longitude !== null) {
-            $distance = $this->calculateDistance($lat, $lng, (float) $officeSetting->latitude, (float) $officeSetting->longitude);
+        if (Schema::hasColumn('attendances', 'schedule_mode')) {
+            $attendance->schedule_mode = $shift['schedule_mode'] ?? 'regular';
         }
-
-        // Validasi pembatasan radius presensi jika tidak mengizinkan presensi di luar radius
-        if ($officeSetting && !$officeSetting->allow_outside_radius && $distance !== null && $distance > $officeSetting->radius_meters) {
-            return response()->json([
-                'success' => false,
-                'message' => "Posisi Anda berada di luar radius presensi ({$distance} meter dari {$officeSetting->office_name}, batas maksimal {$officeSetting->radius_meters} meter).",
-            ], 422);
+        if (Schema::hasColumn('attendances', 'shift_type_id')) {
+            $attendance->shift_type_id = $shift['shift_type_id'] ?? null;
+        }
+        if (Schema::hasColumn('attendances', 'work_schedule_id')) {
+            $attendance->work_schedule_id = $shift['work_schedule_id'] ?? null;
         }
 
         $attendance->check_in_time = $now->toTimeString();
         $attendance->check_in_lat = $lat;
         $attendance->check_in_lng = $lng;
         $attendance->check_in_distance = $distance ?? 0;
+        if (Schema::hasColumn('attendances', 'check_in_location_name')) {
+            $attendance->check_in_location_name = $officeSetting?->office_name;
+        }
         $attendance->check_in_status = $isLate ? 'late' : 'on_time';
         $notes = $request->input('notes');
         if ($specialTolerance && !$isLate && $now->gt($shiftStart)) {
@@ -328,7 +434,7 @@ class AttendanceController extends Controller
 
         return response()->json([
             'success'  => true,
-            'message'  => "Presensi masuk berhasil dicatat pada pukul {$now->format('H:i:s')} ({$statusLabel}){$toleranceNote}.",
+            'message'  => "Presensi masuk berhasil dicatat pada pukul {$now->format('H:i:s')} di {$officeSetting->office_name} ({$statusLabel}){$toleranceNote}.",
             'time'     => $now->format('H:i:s'),
             'status'   => $isLate ? 'late' : 'on_time',
         ]);
@@ -386,19 +492,10 @@ class AttendanceController extends Controller
         $lat = $request->filled('latitude') ? (float) $request->input('latitude') : null;
         $lng = $request->filled('longitude') ? (float) $request->input('longitude') : null;
 
-        $shift = $this->getTodayShift($employee);
-        $shiftEnd = Carbon::parse($today . ' ' . $shift['end_time']);
-        $isEarly = $now->lt($shiftEnd);
-
-        $checkInDateTime = Carbon::parse($today . ' ' . $attendance->check_in_time);
-        $durationMinutes = $checkInDateTime->diffInMinutes($now);
-
-        // Kalkulasi jarak GPS terhadap titik kantor & radius
-        $officeSetting = AttendanceSetting::getSettingForEmployee($employee);
-        $distance = null;
-        if ($officeSetting && $lat !== null && $lng !== null && $officeSetting->latitude !== null && $officeSetting->longitude !== null) {
-            $distance = $this->calculateDistance($lat, $lng, (float) $officeSetting->latitude, (float) $officeSetting->longitude);
-        }
+        // Kalkulasi jarak GPS terhadap daftar lokasi yang diizinkan (Proyek/Shift + Kantor Pusat)
+        $resolved = $this->resolveAttendanceLocation($employee, $lat, $lng, $request->input('attendance_setting_id'));
+        $officeSetting = $resolved['setting'];
+        $distance = $resolved['distance'];
 
         // Validasi pembatasan radius presensi jika tidak mengizinkan presensi di luar radius
         if ($officeSetting && !$officeSetting->allow_outside_radius && $distance !== null && $distance > $officeSetting->radius_meters) {
@@ -408,10 +505,20 @@ class AttendanceController extends Controller
             ], 422);
         }
 
+        $shift = $this->getTodayShift($employee, null, $officeSetting);
+        $shiftEnd = Carbon::parse($today . ' ' . $shift['end_time']);
+        $isEarly = $now->lt($shiftEnd);
+
+        $checkInDateTime = Carbon::parse($today . ' ' . $attendance->check_in_time);
+        $durationMinutes = $checkInDateTime->diffInMinutes($now);
+
         $attendance->check_out_time = $now->toTimeString();
         $attendance->check_out_lat = $lat;
         $attendance->check_out_lng = $lng;
         $attendance->check_out_distance = $distance ?? 0;
+        if (Schema::hasColumn('attendances', 'check_out_location_name')) {
+            $attendance->check_out_location_name = $officeSetting?->office_name;
+        }
         $attendance->check_out_status = $isEarly ? 'early_leave' : 'normal';
         $attendance->check_out_notes = $request->input('notes');
         if (Schema::hasColumn('attendances', 'check_out_photo')) {
@@ -425,7 +532,7 @@ class AttendanceController extends Controller
 
         return response()->json([
             'success'  => true,
-            'message'  => "Presensi keluar berhasil dicatat pada pukul {$now->format('H:i:s')} (Durasi kerja: {$hours} jam {$mins} menit).",
+            'message'  => "Presensi keluar berhasil dicatat pada pukul {$now->format('H:i:s')} di {$officeSetting->office_name} (Durasi kerja: {$hours} jam {$mins} menit).",
             'time'     => $now->format('H:i:s'),
             'duration' => "{$hours} Jam {$mins} Menit",
         ]);

@@ -138,6 +138,78 @@ class AttendanceSetting extends Model
     }
 
     /**
+     * Dapatkan seluruh daftar lokasi presensi yang diizinkan untuk karyawan:
+     * - Lokasi utama (Tim Shift / Proyek karyawan)
+     * - Lokasi Kantor Pusat perusahaan (company_id sama, project_id null) agar karyawan shift/proyek tetap bisa absen di kantor.
+     */
+    public static function getAllowedSettingsForEmployee($employee = null): \Illuminate\Support\Collection
+    {
+        $primary = self::getSettingForEmployee($employee);
+        $settings = collect([$primary]);
+
+        if (!$employee || !Schema::hasTable('attendance_settings')) {
+            return $settings;
+        }
+
+        $hasCompanyCol = Schema::hasColumn('attendance_settings', 'company_id');
+        $hasProjectCol = Schema::hasColumn('attendance_settings', 'project_id');
+
+        if (!$hasCompanyCol || !$hasProjectCol) {
+            return $settings;
+        }
+
+        $companyIds = collect([$employee->company_id])->filter();
+        if (method_exists($employee, 'getTeamShiftForDate')) {
+            try {
+                $teamShift = $employee->getTeamShiftForDate();
+                $activeTeam = $teamShift?->team ?? $employee->shiftTeams()->where('shift_teams.is_active', true)->first();
+                if ($activeTeam && !empty($activeTeam->company_id)) {
+                    $companyIds->push($activeTeam->company_id);
+                }
+            } catch (\Throwable $e) {
+            }
+        }
+        $companyIds = $companyIds->unique()->values();
+
+        if ($companyIds->isNotEmpty()) {
+            $officeSettings = self::with(['company', 'project'])
+                ->whereIn('company_id', $companyIds)
+                ->whereNull('project_id')
+                ->get();
+            $settings = $settings->merge($officeSettings);
+        }
+
+        return $settings->unique(fn($item) => $item->id ?? spl_object_id($item))->values();
+    }
+
+    /**
+     * Cek apakah titik lokasi ini merupakan lokasi proyek / tim shift (bukan kantor reguler).
+     */
+    public function isShiftLocation(): bool
+    {
+        return !empty($this->project_id);
+    }
+
+    /**
+     * Konversi setting lokasi menjadi array ringan untuk konsumsi frontend Alpine.js.
+     */
+    public function toLocationOption(): array
+    {
+        return [
+            'id'                   => $this->id,
+            'office_name'          => $this->office_name ?? 'Kantor Pusat',
+            'project_id'           => $this->project_id,
+            'is_shift_location'    => $this->isShiftLocation(),
+            'project_name'         => $this->project?->name,
+            'company_name'         => $this->company?->name,
+            'latitude'             => (float) ($this->latitude ?? 0),
+            'longitude'            => (float) ($this->longitude ?? 0),
+            'radius_meters'        => (int) ($this->radius_meters ?? 100),
+            'allow_outside_radius' => (bool) ($this->allow_outside_radius ?? true),
+        ];
+    }
+
+    /**
      * Dapatkan setting aktif atau default jika belum ada di database.
      * Kompatibel dengan pemanggilan legacy.
      */

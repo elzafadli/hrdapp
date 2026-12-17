@@ -155,6 +155,9 @@
                                                         <div class="text-[10px] text-gray-500 flex items-center gap-1 mt-0.5" title="Jarak GPS saat presensi masuk">
                                                             <i class="fa-solid fa-location-crosshairs {{ ($officeSetting && $att->check_in_distance > $officeSetting->radius_meters) ? 'text-amber-500' : 'text-emerald-500' }}"></i>
                                                             <span>{{ number_format($att->check_in_distance, 0) }} m</span>
+                                                            @if(!empty($att->check_in_location_name))
+                                                                <span class="font-sans font-semibold text-slate-600">• {{ $att->check_in_location_name }}</span>
+                                                            @endif
                                                         </div>
                                                     @endif
                                                 </div>
@@ -177,6 +180,9 @@
                                                         <div class="text-[10px] text-gray-500 flex items-center gap-1 mt-0.5" title="Jarak GPS saat presensi keluar">
                                                             <i class="fa-solid fa-location-crosshairs {{ ($officeSetting && $att->check_out_distance > $officeSetting->radius_meters) ? 'text-amber-500' : 'text-emerald-500' }}"></i>
                                                             <span>{{ number_format($att->check_out_distance, 0) }} m</span>
+                                                            @if(!empty($att->check_out_location_name))
+                                                                <span class="font-sans font-semibold text-slate-600">• {{ $att->check_out_location_name }}</span>
+                                                            @endif
                                                         </div>
                                                     @endif
                                                 </div>
