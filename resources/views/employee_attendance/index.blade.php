@@ -505,14 +505,14 @@
                     </div>
 
                     {{-- Modal Body: Table Detail --}}
-                    <div class="p-6 overflow-y-auto flex-1 relative">
+                    <div class="p-6 flex-1 min-h-0 flex flex-col relative">
                         {{-- Loading State --}}
                         <div x-show="isLoadingDetail" class="py-12 flex flex-col items-center justify-center text-gray-500 gap-3">
                             <i class="fa-solid fa-circle-notch fa-spin text-2xl text-blue-600"></i>
                             <span class="text-xs font-semibold">Memuat detail riwayat presensi karyawan...</span>
                         </div>
 
-                        <div x-show="!isLoadingDetail" class="border border-gray-200 rounded-xl shadow-xs">
+                        <div x-show="!isLoadingDetail" class="border border-gray-200 rounded-xl shadow-xs overflow-auto flex-1">
                             <table class="w-full text-left text-xs">
                                 <thead class="bg-slate-50 text-slate-700 uppercase tracking-wider font-bold text-[11px] border-b border-gray-200 sticky top-0 z-10 shadow-2xs">
                                     <tr>

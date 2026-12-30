@@ -157,6 +157,10 @@ class LeaveRequest extends Model
         ApprovalHistory::log($this, 'submitted', $this->user, 'Pengajuan cuti diajukan.');
 
         $currentLevel = 1;
+        $substituteJabatanId = $substitute?->jabatan_id ? (int) $substitute->jabatan_id : null;
+        $firstStep = $workflow->first();
+        $firstStepJabatanId = $firstStep ? (int) ($firstStep->jabatan_id ?? $firstStep->approver_jabatan_id) : null;
+        $mergeSubstituteWithFirstStep = $substitute && $substituteJabatanId && $firstStepJabatanId && $substituteJabatanId === $firstStepJabatanId;
 
         // Level 1: Karyawan Pengganti / Penanggung Jawab Tugas
         if ($substitute) {
@@ -171,7 +175,14 @@ class LeaveRequest extends Model
         }
 
         // Level berikutnya: Alur persetujuan struktural/atasan dari setting approval
+        $isFirstWorkflowStep = true;
         foreach ($workflow as $step) {
+            if ($isFirstWorkflowStep && $mergeSubstituteWithFirstStep) {
+                $isFirstWorkflowStep = false;
+                continue;
+            }
+            $isFirstWorkflowStep = false;
+
             $this->approvals()->create([
                 'module' => 'leave',
                 'level' => $currentLevel,
