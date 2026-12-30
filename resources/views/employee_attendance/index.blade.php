@@ -12,7 +12,7 @@
                         <h1 class="text-xl font-bold text-gray-900 tracking-tight">Presensi Karyawan</h1>
                         <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold bg-white border border-gray-200 text-gray-600 shadow-2xs ml-1">
                             <i class="fa-regular fa-calendar text-blue-600"></i>
-                            <span>{{ \Carbon\Carbon::parse($startDateStr)->format('d M Y') }} - {{ \Carbon\Carbon::parse($endDateStr)->format('d M Y') }}</span>
+                            <span x-text="periodLabel">{{ \Carbon\Carbon::parse($startDateStr)->format('d M Y') }} - {{ \Carbon\Carbon::parse($endDateStr)->format('d M Y') }}</span>
                         </span>
                     </div>
                     <p class="text-xs text-gray-500 mt-1">Rekapitulasi kehadiran, keterlambatan, dan monitoring klarifikasi izin / cuti karyawan</p>
@@ -47,7 +47,7 @@
                             <i class="fa-solid fa-file-import text-xs"></i>
                             <span>Import</span>
                         </button>
-                        <a href="{{ route('employee-attendance.export', request()->query()) }}"
+                        <a :href="'{{ route('employee-attendance.export') }}?start_date=' + encodeURIComponent(startDate) + '&end_date=' + encodeURIComponent(endDate) + (searchQuery ? '&search=' + encodeURIComponent(searchQuery) : '')"
                             class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold text-gray-700 hover:text-emerald-700 hover:bg-white transition">
                             <i class="fa-solid fa-file-excel text-emerald-600 text-sm"></i>
                             <span>Export</span>
@@ -155,30 +155,49 @@
 
             {{-- Filter Section --}}
             <div class="bg-white rounded-2xl border border-gray-200/80 shadow-xs p-5 mb-6">
-                <form method="GET" action="{{ route('employee-attendance.index') }}" class="space-y-4">
-                    <div class="flex items-center justify-between pb-3 border-b border-gray-100">
+                <form @submit.prevent="applyDateFilter()" class="space-y-4">
+                    <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-gray-100">
                         <div class="flex items-center gap-2 text-sm font-bold text-gray-800">
                             <i class="fa-solid fa-filter text-blue-600 text-xs"></i>
                             <span>Filter Presensi</span>
                         </div>
-                        @if(request()->hasAny(['start_date', 'end_date', 'employee_id', 'search']))
-                            <a href="{{ route('employee-attendance.index') }}" class="text-xs text-rose-600 hover:text-rose-700 font-semibold flex items-center gap-1">
-                                <i class="fa-solid fa-rotate-left"></i> Reset Filter
-                            </a>
-                        @endif
+                        <div class="flex items-center gap-2 flex-wrap">
+                            <div class="inline-flex items-center rounded-lg border border-gray-200 bg-slate-50 p-0.5 shadow-2xs">
+                                <button type="button" @click="shiftPeriod(-1)" :disabled="isLoadingRecap"
+                                    class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold text-gray-700 hover:bg-white hover:text-blue-600 transition cursor-pointer disabled:opacity-50"
+                                    title="Geser ke periode cut-off sebelumnya">
+                                    <i class="fa-solid fa-chevron-left text-[10px]"></i>
+                                    <span class="hidden sm:inline">Sebelumnya</span>
+                                </button>
+                                <button type="button" @click="goToCurrentPeriod()" :disabled="isLoadingRecap"
+                                    class="px-2.5 py-1 rounded-md text-xs font-bold text-blue-700 hover:bg-white transition border-x border-gray-200/80 cursor-pointer disabled:opacity-50"
+                                    title="Kembali ke periode cut-off berjalan">
+                                    Periode Ini
+                                </button>
+                                <button type="button" @click="shiftPeriod(1)" :disabled="isLoadingRecap"
+                                    class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold text-gray-700 hover:bg-white hover:text-blue-600 transition cursor-pointer disabled:opacity-50"
+                                    title="Geser ke periode cut-off berikutnya">
+                                    <span class="hidden sm:inline">Berikutnya</span>
+                                    <i class="fa-solid fa-chevron-right text-[10px]"></i>
+                                </button>
+                            </div>
+                            <button type="button" x-show="searchQuery || startDate !== '{{ $startDateStr }}' || endDate !== '{{ $endDateStr }}'" @click="resetFilter()" class="text-xs text-rose-600 hover:text-rose-700 font-semibold flex items-center gap-1 cursor-pointer" style="display: none;">
+                                <i class="fa-solid fa-rotate-left"></i> Reset
+                            </button>
+                        </div>
                     </div>
 
                     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 pt-1">
                         {{-- Tgl dari --}}
                         <div>
                             <x-input-label for="start_date" :value="__('Tgl Dari')" class="text-xs font-semibold text-gray-700 mb-1" />
-                            <x-text-input type="date" id="start_date" name="start_date" value="{{ $startDateStr }}" class="w-full text-xs" />
+                            <x-text-input type="date" id="start_date" name="start_date" x-model="startDate" class="w-full text-xs" />
                         </div>
 
                         {{-- Tgl ke --}}
                         <div>
                             <x-input-label for="end_date" :value="__('Tgl Ke')" class="text-xs font-semibold text-gray-700 mb-1" />
-                            <x-text-input type="date" id="end_date" name="end_date" value="{{ $endDateStr }}" class="w-full text-xs" />
+                            <x-text-input type="date" id="end_date" name="end_date" x-model="endDate" class="w-full text-xs" />
                         </div>
 
                         {{-- Nama / NID (Client-Side Instant Search) --}}
@@ -209,234 +228,191 @@
                 </form>
             </div>
 
-            {{-- Summary Cards --}}
-            @php
-                $totalWorkingDays = collect($recapData)->sum('jumlah_hari_kerja');
-                $totalAttendance = collect($recapData)->sum('total_masuk');
-                $totalOnTime = collect($recapData)->sum('jumlah_tepat_waktu');
-                $totalClarified = collect($recapData)->sum('klarifikasi_terlambat');
-                $totalUnclarified = collect($recapData)->sum('tidak_klarifikasi');
-                $totalAbsent = collect($recapData)->sum('total_tidak_masuk');
-            @endphp
-            <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mb-6">
-                <div class="bg-white rounded-2xl p-3.5 border border-gray-200/80 shadow-xs flex items-center gap-3">
-                    <div class="w-10 h-10 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center shrink-0">
-                        <i class="fa-solid fa-business-time text-base"></i>
-                    </div>
-                    <div>
-                        <p class="text-[10px] font-semibold text-gray-500 uppercase tracking-wider">Total Hari Kerja</p>
-                        <p class="text-lg font-bold text-gray-900 mt-0.5">{{ number_format($totalWorkingDays) }} <span class="text-[11px] font-normal text-gray-500">Hari</span></p>
-                    </div>
-                </div>
-
-                <div class="bg-white rounded-2xl p-3.5 border border-indigo-100 bg-indigo-50/20 shadow-xs flex items-center gap-3">
-                    <div class="w-10 h-10 rounded-xl bg-indigo-100 text-indigo-700 flex items-center justify-center shrink-0">
-                        <i class="fa-solid fa-calendar-check text-base"></i>
-                    </div>
-                    <div>
-                        <p class="text-[10px] font-semibold text-indigo-700 uppercase tracking-wider">Total Masuk</p>
-                        <p class="text-lg font-bold text-indigo-700 mt-0.5">{{ number_format($totalAttendance) }} <span class="text-[11px] font-normal text-indigo-600">Hadir</span></p>
-                    </div>
-                </div>
-
-                <div class="bg-white rounded-2xl p-3.5 border border-gray-200/80 shadow-xs flex items-center gap-3">
-                    <div class="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
-                        <i class="fa-solid fa-clock-rotate-left text-base"></i>
-                    </div>
-                    <div>
-                        <p class="text-[10px] font-semibold text-gray-500 uppercase tracking-wider">Tepat Waktu</p>
-                        <p class="text-lg font-bold text-blue-600 mt-0.5">{{ number_format($totalOnTime) }} <span class="text-[11px] font-normal text-gray-500">Hari</span></p>
-                    </div>
-                </div>
-
-                <div class="bg-white rounded-2xl p-3.5 border border-emerald-100 bg-emerald-50/20 shadow-xs flex items-center gap-3">
-                    <div class="w-10 h-10 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
-                        <i class="fa-solid fa-file-circle-check text-base"></i>
-                    </div>
-                    <div>
-                        <p class="text-[10px] font-semibold text-emerald-700 uppercase tracking-wider">Klarifikasi Telat</p>
-                        <p class="text-lg font-bold text-emerald-700 mt-0.5">{{ number_format($totalClarified) }} <span class="text-[11px] font-normal text-emerald-600">Kasus</span></p>
-                    </div>
-                </div>
-
-                <div class="bg-white rounded-2xl p-3.5 border border-amber-100 bg-amber-50/20 shadow-xs flex items-center gap-3">
-                    <div class="w-10 h-10 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
-                        <i class="fa-solid fa-clock text-base"></i>
-                    </div>
-                    <div>
-                        <p class="text-[10px] font-semibold text-amber-700 uppercase tracking-wider">Tanpa Klarifikasi</p>
-                        <p class="text-lg font-bold text-amber-700 mt-0.5">{{ number_format($totalUnclarified) }} <span class="text-[11px] font-normal text-amber-600">Kasus</span></p>
-                    </div>
-                </div>
-
-                <div class="bg-white rounded-2xl p-3.5 border border-rose-100 bg-rose-50/20 shadow-xs flex items-center gap-3">
-                    <div class="w-10 h-10 rounded-xl bg-rose-100 text-rose-700 flex items-center justify-center shrink-0">
-                        <i class="fa-solid fa-user-xmark text-base"></i>
-                    </div>
-                    <div>
-                        <p class="text-[10px] font-semibold text-rose-700 uppercase tracking-wider">Tidak Masuk (Alpa)</p>
-                        <p class="text-lg font-bold text-rose-700 mt-0.5">{{ number_format($totalAbsent) }} <span class="text-[11px] font-normal text-rose-600">Hari</span></p>
-                    </div>
-                </div>
-            </div>
-
             {{-- Main Recap Table --}}
             <div class="bg-white rounded-2xl border border-gray-200/80 shadow-xs overflow-hidden">
                 <div class="px-6 py-4 border-b border-gray-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-white">
-                    <div class="flex items-center gap-2.5">
-                        <span class="w-2.5 h-2.5 rounded-full bg-blue-600"></span>
-                        <h2 class="font-bold text-sm text-gray-900 tracking-tight">Daftar Rekap Presensi Karyawan</h2>
+                    <div class="flex items-center gap-3 flex-wrap">
+                        <div class="flex items-center gap-2.5">
+                            <span class="w-2.5 h-2.5 rounded-full bg-blue-600"></span>
+                            <h2 class="font-bold text-sm text-gray-900 tracking-tight">Daftar Rekap Presensi Karyawan</h2>
+                        </div>
+                        <div class="inline-flex items-center rounded-xl p-1 bg-slate-100 border border-gray-200/80">
+                            <button type="button"
+                                @click="mainTab = 'late'"
+                                :class="mainTab === 'late' ? 'bg-amber-500 text-white shadow-xs font-bold' : 'text-gray-600 hover:text-gray-900 font-semibold'"
+                                class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs transition cursor-pointer">
+                                <i class="fa-solid fa-clock text-[11px]"></i>
+                                <span>User Terlambat</span>
+                                <span :class="mainTab === 'late' ? 'bg-white/20 text-white' : 'bg-amber-100 text-amber-700'"
+                                      class="px-1.5 py-0.5 rounded-full text-[10px] font-bold leading-none"
+                                      x-text="summaryTotals.unclarified">0</span>
+                            </button>
+                            <button type="button"
+                                @click="mainTab = 'absent'"
+                                :class="mainTab === 'absent' ? 'bg-rose-600 text-white shadow-xs font-bold' : 'text-gray-600 hover:text-gray-900 font-semibold'"
+                                class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs transition cursor-pointer">
+                                <i class="fa-solid fa-user-xmark text-[11px]"></i>
+                                <span>Tidak Masuk</span>
+                                <span :class="mainTab === 'absent' ? 'bg-white/20 text-white' : 'bg-rose-100 text-rose-700'"
+                                      class="px-1.5 py-0.5 rounded-full text-[10px] font-bold leading-none"
+                                      x-text="summaryTotals.absent">0</span>
+                            </button>
+                        </div>
                     </div>
                     <span class="text-xs text-gray-500">
-                        Menampilkan <strong class="text-gray-900" x-text="visibleRowCount"></strong> dari {{ count($recapData) }} data karyawan
+                        Menampilkan <strong class="text-gray-900" x-text="visibleRowCount">0</strong> dari <strong class="text-gray-900" x-text="tabRowCount">0</strong> karyawan
                     </span>
                 </div>
 
-                <div class="overflow-x-auto">
+                <div class="overflow-auto max-h-[70vh]">
                     <table class="w-full text-left text-xs">
-                        <thead class="bg-slate-50 text-slate-700 uppercase tracking-wider font-bold text-[11px] border-b border-gray-200">
+                        <thead class="bg-slate-50 text-slate-700 uppercase tracking-wider font-bold text-[11px] border-b border-gray-200 sticky top-0 z-10 shadow-2xs">
                             <tr>
                                 <th class="px-5 py-3.5">Nama</th>
-                                <th class="px-4 py-3.5 text-center">NID</th>
+                                <th class="px-4 py-3.5 text-center">Jam Kerja</th>
                                 <th class="px-4 py-3.5 text-center">Total Hari Kerja</th>
-                                <th class="px-4 py-3.5 text-center">Total Masuk</th>
-                                <th class="px-4 py-3.5 text-center">Tepat Waktu</th>
-                                <th class="px-4 py-3.5 text-center">Klarifikasi Terlambat</th>
-                                <th class="px-4 py-3.5 text-center">Tidak Klarifikasi</th>
-                                <th class="px-4 py-3.5 text-center">Tidak Masuk / Alpa</th>
+                                <th x-show="mainTab === 'late'" class="px-4 py-3.5 text-center">Tepat Waktu</th>
+                                <th class="px-4 py-3.5 text-center">Izin / Cuti / Sakit</th>
+                                <th x-show="mainTab === 'late'" class="px-4 py-3.5 text-center">Terlambat</th>
+                                <th x-show="mainTab === 'absent'" class="px-4 py-3.5 text-center">Tidak Masuk / Alpa</th>
                                 <th class="px-4 py-3.5 text-center">Aksi</th>
                             </tr>
                         </thead>
                         <tbody class="divide-y divide-gray-100">
-                            @forelse($recapData as $row)
-                                <tr x-show="matchesSearch('{{ addslashes($row->nama) }}', '{{ addslashes($row->nid) }}')"
-                                    x-transition
-                                    class="hover:bg-slate-50/80 transition-colors">
+                            {{-- Loading State --}}
+                            <tr x-show="isLoadingRecap">
+                                <td colspan="7" class="px-6 py-12 text-center text-gray-500">
+                                    <div class="flex flex-col items-center justify-center gap-2.5">
+                                        <i class="fa-solid fa-circle-notch fa-spin text-2xl text-blue-600"></i>
+                                        <span class="text-xs font-semibold">Memuat data rekap presensi karyawan...</span>
+                                    </div>
+                                </td>
+                            </tr>
+
+                            {{-- Error State --}}
+                            <tr x-show="!isLoadingRecap && recapError" style="display: none;">
+                                <td colspan="7" class="px-6 py-12 text-center text-rose-600">
+                                    <i class="fa-solid fa-circle-exclamation text-2xl mb-2"></i>
+                                    <p class="font-semibold" x-text="recapError"></p>
+                                    <button type="button" @click="fetchRecapData()" class="mt-3 px-3 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold border border-rose-200 cursor-pointer">
+                                        Coba Lagi
+                                    </button>
+                                </td>
+                            </tr>
+
+                            {{-- Client-side Rendered Rows --}}
+                            <template x-for="row in filteredRecapRows" :key="row.emp_id">
+                                <tr class="hover:bg-slate-50/80 transition-colors">
                                     {{-- Nama --}}
                                     <td class="px-5 py-3.5 font-semibold text-gray-900">
                                         <div class="flex items-center gap-3">
-                                            <div class="w-8 h-8 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center font-bold text-xs shrink-0">
-                                                {{ strtoupper(substr($row->nama, 0, 1)) }}
-                                            </div>
+                                            <div class="w-8 h-8 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center font-bold text-xs shrink-0" x-text="row.initial"></div>
                                             <div>
-                                                <div class="text-gray-900 font-bold">{{ $row->nama }}</div>
-                                                <div class="text-[11px] text-gray-400 font-normal">{{ $row->employee->jabatan?->name ?? 'Karyawan' }}</div>
+                                                <div class="text-gray-900 font-bold" x-text="row.nama"></div>
+                                                <div class="text-[11px] text-gray-400 font-normal flex items-center gap-1.5 flex-wrap">
+                                                    <span class="font-mono font-semibold text-slate-500">NID: <span x-text="row.nid"></span></span>
+                                                    <span>·</span>
+                                                    <span x-text="row.jabatan"></span>
+                                                </div>
                                             </div>
                                         </div>
                                     </td>
 
-                                    {{-- NID --}}
-                                    <td class="px-4 py-3.5 text-center font-mono font-semibold text-slate-700">
-                                        {{ $row->nid }}
+                                    {{-- Jam Kerja --}}
+                                    <td class="px-4 py-3.5 text-center whitespace-nowrap">
+                                        <span :class="row.is_shift ? 'bg-purple-50 text-purple-700 border-purple-200' : 'bg-slate-100 text-slate-700 border-slate-200'"
+                                              class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-mono font-semibold border"
+                                              :title="row.jam_kerja_label">
+                                            <i :class="row.is_shift ? 'fa-solid fa-users-gear' : 'fa-regular fa-clock'" class="text-[10px]"></i>
+                                            <span x-text="row.jam_kerja_time"></span>
+                                        </span>
                                     </td>
 
                                     {{-- Jumlah Hari Kerja --}}
-                                    <td class="px-4 py-3.5 text-center font-bold text-gray-800">
-                                        {{ $row->jumlah_hari_kerja }}
-                                    </td>
+                                    <td class="px-4 py-3.5 text-center font-bold text-gray-800" x-text="row.jumlah_hari_kerja"></td>
 
-                                    {{-- Total Masuk --}}
-                                    <td class="px-4 py-3.5 text-center">
+                                    {{-- Jumlah Tepat Waktu (Tab Terlambat) --}}
+                                    <td x-show="mainTab === 'late'" class="px-4 py-3.5 text-center">
                                         <button type="button"
-                                            @click="openModal({{ $row->emp_id }}, @js($row->nama), @js($row->nid), {{ $row->total_masuk }}, 'all')"
-                                            class="inline-flex items-center justify-center px-2.5 py-0.5 rounded-full text-xs font-extrabold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 transition shadow-2xs cursor-pointer"
-                                            title="Klik untuk melihat seluruh riwayat hari kerja">
-                                            {{ $row->total_masuk }}
-                                        </button>
-                                    </td>
-
-                                    {{-- Jumlah Tepat Waktu --}}
-                                    <td class="px-4 py-3.5 text-center">
-                                        <button type="button"
-                                            @click="openModal({{ $row->emp_id }}, @js($row->nama), @js($row->nid), {{ $row->total_masuk }}, 'on_time')"
+                                            @click="openModal(row.emp_id, row.nama, row.nid, row.total_masuk, 'on_time')"
                                             class="inline-flex items-center justify-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 transition shadow-2xs cursor-pointer"
-                                            title="Klik untuk melihat riwayat tepat waktu">
-                                            {{ $row->jumlah_tepat_waktu }}
+                                            title="Klik untuk melihat riwayat tepat waktu"
+                                            x-text="row.jumlah_tepat_waktu">
                                         </button>
                                     </td>
 
-                                    {{-- Klarifikasi Terlambat (Button Trigger Modal) --}}
+                                    {{-- Izin / Cuti / Sakit (Tampil di Kedua Tab) --}}
                                     <td class="px-4 py-3.5 text-center">
-                                        @if($row->klarifikasi_terlambat > 0)
+                                        <template x-if="row.total_izin_cuti > 0">
                                             <button type="button"
-                                                @click="openModal({{ $row->emp_id }}, @js($row->nama), @js($row->nid), {{ $row->total_masuk }}, 'clarified')"
-                                                class="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200 font-bold text-xs transition shadow-xs group cursor-pointer"
-                                                title="Klik untuk melihat data detail klarifikasi">
-                                                <i class="fa-solid fa-file-circle-check text-emerald-500 group-hover:scale-110 transition-transform"></i>
-                                                <span>{{ $row->klarifikasi_terlambat }}</span>
+                                                @click="openModal(row.emp_id, row.nama, row.nid, row.total_masuk, 'leave')"
+                                                class="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-teal-50 text-teal-700 hover:bg-teal-100 border border-teal-200 font-bold text-xs transition shadow-xs group cursor-pointer"
+                                                title="Klik untuk melihat data detail izin / cuti / sakit">
+                                                <i class="fa-solid fa-file-lines text-teal-500 group-hover:scale-110 transition-transform"></i>
+                                                <span x-text="row.total_izin_cuti"></span>
                                                 <i class="fa-solid fa-arrow-up-right-from-square text-[9px] opacity-60"></i>
                                             </button>
-                                        @else
+                                        </template>
+                                        <template x-if="row.total_izin_cuti <= 0">
                                             <span class="inline-block px-2.5 py-0.5 text-xs text-gray-400 font-medium">0</span>
-                                        @endif
+                                        </template>
                                     </td>
 
-                                    {{-- Tidak Klarifikasi (Button Trigger Modal) --}}
-                                    <td class="px-4 py-3.5 text-center">
-                                        @if($row->tidak_klarifikasi > 0)
+                                    {{-- Terlambat (Tab Terlambat) --}}
+                                    <td x-show="mainTab === 'late'" class="px-4 py-3.5 text-center">
+                                        <template x-if="row.tidak_klarifikasi > 0">
                                             <button type="button"
-                                                @click="openModal({{ $row->emp_id }}, @js($row->nama), @js($row->nid), {{ $row->total_masuk }}, 'unclarified')"
+                                                @click="openModal(row.emp_id, row.nama, row.nid, row.total_masuk, 'unclarified')"
                                                 class="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-amber-50 text-amber-700 hover:bg-amber-100 border border-amber-200 font-bold text-xs transition shadow-xs group cursor-pointer"
-                                                title="Klik untuk melihat data detail tanpa klarifikasi">
+                                                title="Klik untuk melihat data detail keterlambatan">
                                                 <i class="fa-solid fa-clock text-amber-500 group-hover:scale-110 transition-transform"></i>
-                                                <span>{{ $row->tidak_klarifikasi }}</span>
+                                                <span x-text="row.tidak_klarifikasi"></span>
                                                 <i class="fa-solid fa-arrow-up-right-from-square text-[9px] opacity-60"></i>
                                             </button>
-                                        @else
+                                        </template>
+                                        <template x-if="row.tidak_klarifikasi <= 0">
                                             <span class="inline-block px-2.5 py-0.5 text-xs text-gray-400 font-medium">0</span>
-                                        @endif
+                                        </template>
                                     </td>
 
-                                    {{-- Tidak Masuk / Alpa (Button Trigger Modal) --}}
-                                    <td class="px-4 py-3.5 text-center">
-                                        @if($row->total_tidak_masuk > 0)
+                                    {{-- Tidak Masuk / Alpa (Tab Tidak Masuk) --}}
+                                    <td x-show="mainTab === 'absent'" class="px-4 py-3.5 text-center">
+                                        <template x-if="row.total_tidak_masuk > 0">
                                             <button type="button"
-                                                @click="openModal({{ $row->emp_id }}, @js($row->nama), @js($row->nid), {{ $row->total_masuk }}, 'absent')"
+                                                @click="openModal(row.emp_id, row.nama, row.nid, row.total_masuk, 'absent')"
                                                 class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 transition shadow-2xs group cursor-pointer"
                                                 title="Klik untuk melihat tanggal tidak masuk / alpa">
                                                 <i class="fa-solid fa-user-xmark text-rose-500 text-[10px]"></i>
-                                                <span>{{ $row->total_tidak_masuk }}</span>
+                                                <span x-text="row.total_tidak_masuk"></span>
                                             </button>
-                                        @else
+                                        </template>
+                                        <template x-if="row.total_tidak_masuk <= 0">
                                             <span class="inline-block px-2.5 py-0.5 text-xs text-gray-400 font-medium">0</span>
-                                        @endif
+                                        </template>
                                     </td>
 
-                                    {{-- Mata (Action Column with Eye Icon Button) --}}
+                                    {{-- Aksi --}}
                                     <td class="px-4 py-3.5 text-center">
                                         <button type="button"
-                                            @click="openModal({{ $row->emp_id }}, @js($row->nama), @js($row->nid), {{ $row->total_masuk }}, 'all')"
+                                            @click="openModal(row.emp_id, row.nama, row.nid, row.total_masuk, 'all')"
                                             class="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-slate-100 hover:bg-blue-600 text-slate-600 hover:text-white transition shadow-xs group cursor-pointer"
                                             title="Lihat Detail Riwayat Seluruh Hari Kerja">
                                             <i class="fa-solid fa-eye text-xs group-hover:scale-110 transition-transform"></i>
                                         </button>
                                     </td>
                                 </tr>
-                            @empty
-                                <tr>
-                                    <td colspan="9" class="px-6 py-12 text-center text-gray-400">
-                                        <i class="fa-solid fa-clipboard-question text-3xl mb-2 text-gray-300"></i>
-                                        <p class="font-medium">Tidak ada data presensi yang ditemukan untuk periode ini.</p>
-                                    </td>
-                                </tr>
-                            @endforelse
+                            </template>
 
-                            {{-- Pesan Ketika Tidak Ada Karyawan yang Cocok dengan Search Live --}}
-                            <tr x-show="visibleRowCount === 0 && allRows.length > 0" style="display: none;">
-                                <td colspan="9" class="px-6 py-12 text-center text-gray-400">
+                            {{-- Empty State --}}
+                            <tr x-show="!isLoadingRecap && !recapError && visibleRowCount === 0" style="display: none;">
+                                <td colspan="7" class="px-6 py-12 text-center text-gray-400">
                                     <i class="fa-solid fa-user-slash text-3xl mb-2 text-gray-300"></i>
-                                    <p class="font-medium">Tidak ada data karyawan yang cocok dengan pencarian "<span class="font-bold text-gray-700" x-text="searchQuery"></span>".</p>
+                                    <p class="font-medium" x-text="searchQuery ? 'Tidak ada data karyawan yang cocok dengan pencarian \"' + searchQuery + '\".' : 'Tidak ada data karyawan pada periode ini.'"></p>
                                 </td>
                             </tr>
                         </tbody>
                     </table>
                 </div>
-
-                @if($employees->hasPages())
-                    <div class="px-6 py-4 border-t border-gray-100">
-                        {{ $employees->links() }}
-                    </div>
-                @endif
             </div>
 
             {{-- MODAL DETAIL RIWAYAT PRESENSI & KLARIFIKASI --}}
@@ -506,13 +482,6 @@
                             <span>Tepat Waktu (<span x-text="attendanceList.filter(d => d.type === 'on_time').length"></span>)</span>
                         </button>
                         <button type="button"
-                            @click="filterTab = 'clarified'"
-                            :class="filterTab === 'clarified' ? 'bg-emerald-600 text-white font-bold shadow-xs' : 'bg-white text-gray-600 hover:bg-gray-100 border border-gray-200'"
-                            class="px-3 py-1 rounded-lg text-xs transition flex items-center gap-1.5">
-                            <i class="fa-solid fa-file-circle-check text-[11px]"></i>
-                            <span>Klarifikasi Terlambat (<span x-text="attendanceList.filter(d => d.type === 'clarified').length"></span>)</span>
-                        </button>
-                        <button type="button"
                             @click="filterTab = 'unclarified'"
                             :class="filterTab === 'unclarified' ? 'bg-amber-600 text-white font-bold shadow-xs' : 'bg-white text-gray-600 hover:bg-gray-100 border border-gray-200'"
                             class="px-3 py-1 rounded-lg text-xs transition flex items-center gap-1.5">
@@ -527,7 +496,6 @@
                             <span>Tidak Masuk / Alpa (<span x-text="attendanceList.filter(d => d.type === 'absent').length"></span>)</span>
                         </button>
                         <button type="button"
-                            x-show="attendanceList.some(d => d.type === 'leave')"
                             @click="filterTab = 'leave'"
                             :class="filterTab === 'leave' ? 'bg-teal-600 text-white font-bold shadow-xs' : 'bg-white text-gray-600 hover:bg-gray-100 border border-gray-200'"
                             class="px-3 py-1 rounded-lg text-xs transition flex items-center gap-1.5">
@@ -544,9 +512,9 @@
                             <span class="text-xs font-semibold">Memuat detail riwayat presensi karyawan...</span>
                         </div>
 
-                        <div x-show="!isLoadingDetail" class="border border-gray-200 rounded-xl overflow-hidden shadow-xs">
+                        <div x-show="!isLoadingDetail" class="border border-gray-200 rounded-xl shadow-xs">
                             <table class="w-full text-left text-xs">
-                                <thead class="bg-slate-50 text-slate-700 uppercase tracking-wider font-bold text-[11px] border-b border-gray-200">
+                                <thead class="bg-slate-50 text-slate-700 uppercase tracking-wider font-bold text-[11px] border-b border-gray-200 sticky top-0 z-10 shadow-2xs">
                                     <tr>
                                         <th class="px-4 py-3">Nama</th>
                                         <th class="px-3 py-3 text-center">NID</th>
@@ -590,7 +558,7 @@
                                                         <i class="fa-solid fa-check text-[10px]"></i> Tepat Waktu
                                                     </span>
                                                 </template>
-                                                <template x-if="item.type === 'clarified' || item.type === 'unclarified'">
+                                                <template x-if="item.type === 'unclarified'">
                                                     <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-xs font-bold bg-amber-50 text-amber-700 border border-amber-200">
                                                         <i class="fa-solid fa-clock text-[10px]"></i> Terlambat
                                                     </span>
@@ -632,18 +600,6 @@
                                                 </template>
                                                 <template x-if="item.type === 'on_time' || item.type === 'upcoming' || item.type === 'holiday_work'">
                                                     <span class="text-gray-300 italic font-mono text-[11px]">-</span>
-                                                </template>
-                                                <template x-if="item.type === 'clarified'">
-                                                    <span
-                                                        :class="{
-                                                            'bg-emerald-50 text-emerald-700 border-emerald-200': item.status_badge === 'success',
-                                                            'bg-amber-50 text-amber-700 border-amber-200': item.status_badge === 'warning',
-                                                            'bg-rose-50 text-rose-700 border-rose-200': item.status_badge === 'danger',
-                                                            'bg-gray-50 text-gray-700 border-gray-200': item.status_badge === 'secondary'
-                                                        }"
-                                                        class="inline-block px-2.5 py-1 rounded-md text-xs font-bold border"
-                                                        x-text="item.status"
-                                                    ></span>
                                                 </template>
                                                 <template x-if="item.type === 'unclarified'">
                                                     <span class="inline-block px-2 py-0.5 rounded text-[11px] text-amber-700 bg-amber-50 border border-amber-200 font-semibold">
@@ -957,9 +913,86 @@
                 isLoadingDetail: false,
                 detailCache: {},
                 previewImage: null,
-                filterTab: 'all', // 'all', 'on_time', 'clarified', 'unclarified'
+                mainTab: 'late', // 'late' or 'absent'
+                filterTab: 'all', // 'all', 'on_time', 'unclarified', 'absent', 'leave'
+                startDate: '{{ $startDateStr }}',
+                endDate: '{{ $endDateStr }}',
                 searchQuery: '{{ addslashes(request('search', '')) }}',
-                allRows: @json(collect($recapData)->map(fn($r) => ['nama' => $r->nama, 'nid' => (string)$r->nid])),
+                recapRows: [],
+                isLoadingRecap: true,
+                recapError: null,
+
+                init() {
+                    this.fetchRecapData();
+                },
+
+                get periodLabel() {
+                    const fmt = (s) => {
+                        if (!s) return '';
+                        const [y, m, d] = s.split('-');
+                        const months = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+                        return `${parseInt(d, 10).toString().padStart(2, '0')} ${months[parseInt(m, 10) - 1] || m} ${y}`;
+                    };
+                    return `${fmt(this.startDate)} - ${fmt(this.endDate)}`;
+                },
+
+                async fetchRecapData() {
+                    this.isLoadingRecap = true;
+                    this.recapError = null;
+                    this.detailCache = {};
+                    try {
+                        const url = `{{ route('employee-attendance.recap-data') }}?start_date=${encodeURIComponent(this.startDate)}&end_date=${encodeURIComponent(this.endDate)}`;
+                        const res = await fetch(url, { headers: { 'Accept': 'application/json' } });
+                        if (!res.ok) throw new Error('Gagal memuat data rekap presensi');
+                        const data = await res.json();
+                        this.recapRows = data.rows || [];
+                    } catch (e) {
+                        this.recapError = 'Gagal memuat data rekap presensi. Silakan coba lagi.';
+                    } finally {
+                        this.isLoadingRecap = false;
+                    }
+                },
+
+                applyDateFilter() {
+                    const params = new URLSearchParams(window.location.search);
+                    params.set('start_date', this.startDate);
+                    params.set('end_date', this.endDate);
+                    if (this.searchQuery) params.set('search', this.searchQuery);
+                    else params.delete('search');
+                    window.history.replaceState({}, '', `${window.location.pathname}?${params.toString()}`);
+                    this.fetchRecapData();
+                },
+
+                resetFilter() {
+                    this.startDate = '{{ $startDateStr }}';
+                    this.endDate = '{{ $endDateStr }}';
+                    this.searchQuery = '';
+                    window.history.replaceState({}, '', window.location.pathname);
+                    this.fetchRecapData();
+                },
+
+                shiftPeriod(deltaMonths) {
+                    const baseStr = this.endDate || '{{ $endDateStr }}';
+                    const [y, m] = baseStr.split('-').map(Number);
+                    const endObj = new Date(y, (m - 1) + deltaMonths, 25);
+                    const startObj = new Date(endObj.getFullYear(), endObj.getMonth() - 1, 25);
+                    const fmt = (dt) => `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+                    this.startDate = fmt(startObj);
+                    this.endDate = fmt(endObj);
+                    this.applyDateFilter();
+                },
+
+                goToCurrentPeriod() {
+                    const now = new Date();
+                    const y = now.getFullYear();
+                    const m = now.getMonth();
+                    const startObj = now.getDate() < 25 ? new Date(y, m - 1, 25) : new Date(y, m, 25);
+                    const endObj = new Date(startObj.getFullYear(), startObj.getMonth() + 1, 25);
+                    const fmt = (dt) => `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+                    this.startDate = fmt(startObj);
+                    this.endDate = fmt(endObj);
+                    this.applyDateFilter();
+                },
 
                 toleranceActiveTab: 'form', // 'form' or 'list'
                 toleranceForm: {
@@ -1130,16 +1163,28 @@
                         }
                     }
                 },
-                matchesSearch(nama, nid) {
-                    if (!this.searchQuery || !this.searchQuery.trim()) return true;
-                    const q = this.searchQuery.toLowerCase().trim();
-                    return (nama && nama.toLowerCase().includes(q)) ||
-                           (nid && String(nid).toLowerCase().includes(q));
+                get summaryTotals() {
+                    return this.recapRows.reduce((acc, r) => {
+                        acc.workingDays += r.jumlah_hari_kerja || 0;
+                        acc.onTime += r.jumlah_tepat_waktu || 0;
+                        acc.leave += r.total_izin_cuti || 0;
+                        acc.unclarified += r.tidak_klarifikasi || 0;
+                        acc.absent += r.total_tidak_masuk || 0;
+                        return acc;
+                    }, { workingDays: 0, onTime: 0, leave: 0, unclarified: 0, absent: 0 });
+                },
+                get tabRowCount() {
+                    return this.recapRows.length;
+                },
+                get filteredRecapRows() {
+                    const q = (this.searchQuery || '').toLowerCase().trim();
+                    if (!q) return this.recapRows;
+                    return this.recapRows.filter(r =>
+                        (r.nama && r.nama.toLowerCase().includes(q)) || (r.nid && r.nid.toLowerCase().includes(q))
+                    );
                 },
                 get visibleRowCount() {
-                    if (!this.searchQuery || !this.searchQuery.trim()) return this.allRows.length;
-                    const q = this.searchQuery.toLowerCase().trim();
-                    return this.allRows.filter(r => (r.nama && r.nama.toLowerCase().includes(q)) || (r.nid && r.nid.toLowerCase().includes(q))).length;
+                    return this.filteredRecapRows.length;
                 },
                 async openModal(empId, nama, nid, totalMasuk, tab = 'all') {
                     this.selectedEmployee = {
@@ -1162,8 +1207,8 @@
 
                     try {
                         const params = new URLSearchParams({
-                            start_date: '{{ $startDateStr }}',
-                            end_date: '{{ $endDateStr }}',
+                            start_date: this.startDate,
+                            end_date: this.endDate,
                             mode: 'full'
                         });
                         const res = await fetch(`{{ url('employee-attendance') }}/${empId}/detail?${params.toString()}`, {
@@ -1190,9 +1235,6 @@
                 get filteredAttendanceList() {
                     if (this.filterTab === 'on_time') {
                         return this.attendanceList.filter(d => d.type === 'on_time');
-                    }
-                    if (this.filterTab === 'clarified') {
-                        return this.attendanceList.filter(d => d.type === 'clarified');
                     }
                     if (this.filterTab === 'unclarified') {
                         return this.attendanceList.filter(d => d.type === 'unclarified');

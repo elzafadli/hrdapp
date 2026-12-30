@@ -4,6 +4,8 @@ namespace App\Http\Controllers;
 
 use App\Models\EmpData;
 use App\Models\LeaveBalance;
+use App\Models\LeaveRequest;
+use App\Models\LeaveRequestDate;
 use App\Models\Project;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -119,26 +121,63 @@ class LeaveBalanceController extends Controller
 
             $employees = EmpData::all();
             $generatedCount = 0;
+            $syncedCount = 0;
+
+            // Hitung pemakaian cuti tahunan dari pengajuan yang aktif (pending, approved, completed) pada tahun target
+            $usedFromDates = LeaveRequestDate::whereYear('date', $year)
+                ->whereHas('leaveRequest', function ($q) {
+                    $q->where('leave_type', 'annual')
+                        ->whereIn('status', ['pending', 'approved', 'completed']);
+                })
+                ->selectRaw('emp_id, SUM(deduction_value) as total_used')
+                ->groupBy('emp_id')
+                ->pluck('total_used', 'emp_id');
+
+            // Fallback jika ada pengajuan annual tanpa record di leave_request_dates
+            $usedWithoutDates = LeaveRequest::where('leave_type', 'annual')
+                ->whereIn('status', ['pending', 'approved', 'completed'])
+                ->whereDoesntHave('dates')
+                ->where(function ($q) use ($year) {
+                    $q->whereYear('full_day_start_date', $year)
+                        ->orWhereYear('half_day_start_date', $year);
+                })
+                ->selectRaw('emp_id, SUM(total_days) as total_used')
+                ->groupBy('emp_id')
+                ->pluck('total_used', 'emp_id');
 
             foreach ($employees as $emp) {
-                $exists = LeaveBalance::where('emp_id', $emp->id)->where('year', $year)->exists();
-                if (!$exists) {
+                $usedLeave = (float) ($usedFromDates->get($emp->id, 0) + $usedWithoutDates->get($emp->id, 0));
+                $existing = LeaveBalance::where('emp_id', $emp->id)->where('year', $year)->first();
+
+                if (!$existing) {
                     LeaveBalance::create([
                         'emp_id'          => $emp->id,
                         'year'            => $year,
                         'total_leave'     => $defaultQuota,
-                        'used_leave'      => 0.0,
-                        'remaining_leave' => $defaultQuota,
+                        'used_leave'      => $usedLeave,
+                        'remaining_leave' => max(0, $defaultQuota - $usedLeave),
                         'notes'           => "Inisialisasi kuota cuti tahunan {$year} (standar {$defaultQuota} hari)",
                     ]);
                     $generatedCount++;
+                } elseif ((float) $existing->used_leave !== $usedLeave) {
+                    $existing->update([
+                        'used_leave'      => $usedLeave,
+                        'remaining_leave' => max(0, (float) $existing->total_leave - $usedLeave),
+                    ]);
+                    $syncedCount++;
                 }
             }
 
             DB::commit();
 
+            $message = "Berhasil inisialisasi saldo cuti tahunan {$year} untuk {$generatedCount} karyawan baru";
+            if ($syncedCount > 0) {
+                $message .= " dan sinkronisasi pemakaian untuk {$syncedCount} karyawan";
+            }
+            $message .= '.';
+
             return redirect()->route('leave-balances.index', ['year' => $year])
-                ->with('success', "Berhasil inisialisasi saldo cuti tahunan {$year} untuk {$generatedCount} karyawan baru.");
+                ->with('success', $message);
         } catch (\Exception $e) {
             DB::rollBack();
             return redirect()->back()->withErrors(['error' => 'Gagal generate saldo cuti tahunan: ' . $e->getMessage()]);

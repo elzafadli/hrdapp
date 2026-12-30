@@ -30,7 +30,9 @@ class EmployeeAttendanceController extends Controller
      */
     public function index(Request $request)
     {
-        $data = $this->buildRecapData($request, true, false);
+        [$startDate, $endDate] = $this->resolveDateRange($request);
+        $startDateStr = $startDate->toDateString();
+        $endDateStr = $endDate->toDateString();
 
         $todayStr = Carbon::today()->toDateString();
         $companies = Schema::hasTable('companies') ? Company::orderBy('name')->get() : collect();
@@ -40,7 +42,7 @@ class EmployeeAttendanceController extends Controller
         $todayTolerance = null;
         if (Schema::hasTable('attendance_tolerances')) {
             $activeTolerances = AttendanceTolerance::with(['company', 'project', 'creator'])
-                ->whereBetween('date', [$data['startDateStr'], $data['endDateStr']])
+                ->whereBetween('date', [$startDateStr, $endDateStr])
                 ->orderBy('date', 'desc')
                 ->get();
 
@@ -48,17 +50,73 @@ class EmployeeAttendanceController extends Controller
         }
 
         return view('employee_attendance.index', [
-            'employees'        => $data['employees'],
-            'recapData'        => $data['recapData'],
-            'startDateStr'     => $data['startDateStr'],
-            'endDateStr'       => $data['endDateStr'],
-            'allEmployees'     => $data['allEmployees'],
+            'startDateStr'     => $startDateStr,
+            'endDateStr'       => $endDateStr,
             'companies'        => $companies,
             'projects'         => $projects,
             'activeTolerances' => $activeTolerances,
             'todayTolerance'   => $todayTolerance,
             'todayStr'         => $todayStr,
         ]);
+    }
+
+    /**
+     * Endpoint JSON untuk memuat data rekapitulasi presensi secara client-side.
+     */
+    public function recapData(Request $request)
+    {
+        $data = $this->buildRecapData($request, false, false);
+
+        $rows = collect($data['recapData'])->map(function ($row) {
+            return [
+                'emp_id'             => $row->emp_id,
+                'nama'               => $row->nama,
+                'initial'            => strtoupper(substr($row->nama, 0, 1)),
+                'jabatan'            => $row->jabatan ?? '-',
+                'nid'                => (string) $row->nid,
+                'jam_kerja_label'    => $row->jam_kerja_label ?? '-',
+                'jam_kerja_time'     => $row->jam_kerja_time ?? '',
+                'is_shift'           => (bool) ($row->is_shift ?? false),
+                'jumlah_hari_kerja'  => (int) $row->jumlah_hari_kerja,
+                'total_masuk'        => (int) $row->total_masuk,
+                'jumlah_tepat_waktu' => (int) $row->jumlah_tepat_waktu,
+                'total_izin_cuti'    => (int) $row->total_izin_cuti,
+                'tidak_klarifikasi'  => (int) $row->tidak_klarifikasi,
+                'total_tidak_masuk'  => (int) $row->total_tidak_masuk,
+            ];
+        })->values();
+
+        return response()->json([
+            'startDateStr' => $data['startDateStr'],
+            'endDateStr'   => $data['endDateStr'],
+            'rows'         => $rows,
+        ]);
+    }
+
+    /**
+     * Resolve rentang tanggal filter atau default cut-off tanggal 25.
+     */
+    protected function resolveDateRange(Request $request): array
+    {
+        if ($request->filled('start_date') && $request->filled('end_date')) {
+            return [
+                Carbon::parse($request->input('start_date'))->startOfDay(),
+                Carbon::parse($request->input('end_date'))->endOfDay(),
+            ];
+        }
+
+        $now = Carbon::today();
+        if ($now->day < 25) {
+            return [
+                $now->copy()->subMonth()->day(25)->startOfDay(),
+                $now->copy()->day(25)->endOfDay(),
+            ];
+        }
+
+        return [
+            $now->copy()->day(25)->startOfDay(),
+            $now->copy()->addMonth()->day(25)->endOfDay(),
+        ];
     }
 
     /**
@@ -176,7 +234,7 @@ class EmployeeAttendanceController extends Controller
             $toleranceTime .= ':00';
         }
 
-        $query = Attendance::where('date', $date)->whereNotNull('check_in_time');
+        $query = Attendance::with('shiftType')->where('date', $date)->whereNotNull('check_in_time');
 
         // Filter berdasarkan company atau project jika ditentukan
         if ($companyId || $projectId) {
@@ -286,7 +344,7 @@ class EmployeeAttendanceController extends Controller
             'F5' => 'Total Hari Kerja',
             'G5' => 'Total Masuk',
             'H5' => 'Tepat Waktu',
-            'I5' => 'Klarifikasi Terlambat',
+            'I5' => 'Izin / Cuti',
             'J5' => 'Tidak Klarifikasi',
             'K5' => 'Tidak Masuk (Alpa)',
             'L5' => 'Total Terlambat',
@@ -311,7 +369,7 @@ class EmployeeAttendanceController extends Controller
 
         foreach ($recapData as $row) {
             $pct = $row->jumlah_hari_kerja > 0 ? round(($row->total_masuk / $row->jumlah_hari_kerja) * 100, 1) : 0;
-            $totalLate = $row->klarifikasi_terlambat + $row->tidak_klarifikasi;
+            $totalLate = $row->tidak_klarifikasi;
 
             $sheet1->setCellValue('A' . $currentRow, $no++);
             $sheet1->setCellValue('B' . $currentRow, $row->nama);
@@ -321,7 +379,7 @@ class EmployeeAttendanceController extends Controller
             $sheet1->setCellValue('F' . $currentRow, $row->jumlah_hari_kerja);
             $sheet1->setCellValue('G' . $currentRow, $row->total_masuk);
             $sheet1->setCellValue('H' . $currentRow, $row->jumlah_tepat_waktu);
-            $sheet1->setCellValue('I' . $currentRow, $row->klarifikasi_terlambat);
+            $sheet1->setCellValue('I' . $currentRow, $row->total_izin_cuti ?? 0);
             $sheet1->setCellValue('J' . $currentRow, $row->tidak_klarifikasi);
             $sheet1->setCellValue('K' . $currentRow, $row->total_tidak_masuk ?? 0);
             $sheet1->setCellValue('L' . $currentRow, $totalLate);
@@ -783,19 +841,7 @@ class EmployeeAttendanceController extends Controller
     protected function buildRecapData(Request $request, bool $paginate = false, bool $includeDetails = true): array
     {
         // 1. Filter Rentang Tanggal (Default Cut-Off Penggajian Tanggal 25)
-        if ($request->filled('start_date') && $request->filled('end_date')) {
-            $startDate = Carbon::parse($request->input('start_date'))->startOfDay();
-            $endDate = Carbon::parse($request->input('end_date'))->endOfDay();
-        } else {
-            $now = Carbon::today();
-            if ($now->day < 25) {
-                $startDate = $now->copy()->subMonth()->day(25)->startOfDay();
-                $endDate = $now->copy()->day(25)->endOfDay();
-            } else {
-                $startDate = $now->copy()->day(25)->startOfDay();
-                $endDate = $now->copy()->addMonth()->day(25)->endOfDay();
-            }
-        }
+        [$startDate, $endDate] = $this->resolveDateRange($request);
 
         $startDateStr = $startDate->toDateString();
         $endDateStr = $endDate->toDateString();
@@ -827,7 +873,8 @@ class EmployeeAttendanceController extends Controller
         // 3. Pre-fetch Data Attendances & Leave Requests
         $attendances = collect();
         if (Schema::hasTable('attendances') && !empty($empIds)) {
-            $attendances = Attendance::whereIn('emp_id', $empIds)
+            $attendances = Attendance::with(['shiftType', 'workSchedule.days'])
+                ->whereIn('emp_id', $empIds)
                 ->whereBetween('date', [$startDateStr, $endDateStr])
                 ->orderBy('date', 'asc')
                 ->get()
@@ -873,13 +920,16 @@ class EmployeeAttendanceController extends Controller
 
         // Preload Shift Tim & Jadwal Shift Tim untuk periode ini (jika tabel sudah dimigrasi)
         $empTeamMap = collect();
+        $empTeamNames = collect();
         $teamSchedulesByTeam = collect();
         if (Schema::hasTable('shift_team_members') && Schema::hasTable('shift_team_schedules') && !empty($empIds)) {
-            $empTeamMap = ShiftTeamMember::whereIn('emp_id', $empIds)
+            $empTeamMembers = ShiftTeamMember::with('team')
+                ->whereIn('emp_id', $empIds)
                 ->whereHas('team', fn($q) => $q->where('is_active', true))
                 ->get()
-                ->groupBy('emp_id')
-                ->map(fn($items) => $items->pluck('shift_team_id')->all());
+                ->groupBy('emp_id');
+            $empTeamMap = $empTeamMembers->map(fn($items) => $items->pluck('shift_team_id')->all());
+            $empTeamNames = $empTeamMembers->map(fn($items) => $items->first()?->team?->name);
 
             $allTeamIds = $empTeamMap->flatten()->unique()->values()->all();
             if (!empty($allTeamIds)) {
@@ -923,7 +973,6 @@ class EmployeeAttendanceController extends Controller
             $attendanceDetails = [];
             $lateDetails = [];
             $onTimeCount = 0;
-            $klarifikasiCount = 0;
             $tidakKlarifikasiCount = 0;
             $absentCount = 0;
             $leaveCount = 0;
@@ -1044,14 +1093,21 @@ class EmployeeAttendanceController extends Controller
                     }
                 }
 
-                $scheduleToleranceFull = $this->getScheduleToleranceTime($emp, $dateCarbon, $att);
-                $effectiveToleranceFull = $specialTolerance
-                    ? (strlen($specialTolerance->tolerance_time) === 5 ? $specialTolerance->tolerance_time . ':00' : $specialTolerance->tolerance_time)
-                    : $scheduleToleranceFull;
-                $effectiveToleranceTime = substr($effectiveToleranceFull, 0, 5);
-
                 // KONDISI 1: ADA ABSENSI MASUK
                 if ($att && !empty($att->check_in_time)) {
+                    $scheduleToleranceFull = $this->getScheduleToleranceTime(
+                        $emp,
+                        $dateCarbon,
+                        $att,
+                        $schedule,
+                        $teamScheduleForDate,
+                        true
+                    );
+                    $effectiveToleranceFull = $specialTolerance
+                        ? (strlen($specialTolerance->tolerance_time) === 5 ? $specialTolerance->tolerance_time . ':00' : $specialTolerance->tolerance_time)
+                        : $scheduleToleranceFull;
+                    $effectiveToleranceTime = substr($effectiveToleranceFull, 0, 5);
+
                     $inFull = strlen($att->check_in_time) === 5 ? $att->check_in_time . ':00' : $att->check_in_time;
                     if ($specialTolerance) {
                         $isLate = ($inFull > $effectiveToleranceFull);
@@ -1059,13 +1115,22 @@ class EmployeeAttendanceController extends Controller
                         $isLate = ($att->check_in_status === 'late' || $att->status === 'late') && ($inFull > $effectiveToleranceFull);
                     }
 
+                    $attendanceStatus = 'Tepat Waktu';
                     if ($isLate) {
                         if ($hasClarification) {
-                            $klarifikasiCount++;
-                            $type = 'clarified';
+                            $leaveCount++;
+                            $type = 'leave';
+                            $attendanceStatus = match ($leaveReq->leave_type) {
+                                'permit'  => 'Izin',
+                                'annual'  => 'Cuti Tahunan',
+                                'special' => 'Cuti Khusus',
+                                'sick'    => 'Sakit',
+                                default   => 'Izin / Cuti',
+                            };
                         } else {
                             $tidakKlarifikasiCount++;
                             $type = 'unclarified';
+                            $attendanceStatus = 'Terlambat';
                             $izinCuti = '';
                             $statusText = '';
                             $statusBadge = 'none';
@@ -1075,37 +1140,39 @@ class EmployeeAttendanceController extends Controller
                         $type = 'on_time';
                     }
 
-                    $detailItem = [
-                        'nama'              => $emp->name,
-                        'nid'               => (string) ($emp->nik_karyawan ?: $emp->id),
-                        'hari'              => $dateCarbon->translatedFormat('l'),
-                        'tgl_telat'         => $dateCarbon->format('d/m/Y'),
-                        'tgl_lengkap'       => $dateCarbon->translatedFormat('l, d/m/Y'),
-                        'tgl_raw'           => $dateStr,
-                        'is_late'           => $isLate,
-                        'tolerance_time'    => $effectiveToleranceTime,
-                        'tolerance_reason'  => $specialTolerance ? $specialTolerance->reason : null,
-                        'type'              => $type,
-                        'attendance_type'   => $type,
-                        'attendance_status' => $isLate ? 'Terlambat' : 'Tepat Waktu',
-                        'izin_cuti'         => $izinCuti,
-                        'full_doc_number'   => $leaveReq?->request_number ?? '',
-                        'status'            => $statusText,
-                        'status_badge'      => $statusBadge,
-                        'has_clarification' => $hasClarification,
-                        'check_in_time'     => substr($att->check_in_time, 0, 5),
-                        'check_out_time'    => $att->check_out_time ? substr($att->check_out_time, 0, 5) : '-',
-                        'check_in_location' => $att->check_in_location_name ?? null,
-                        'check_out_location'=> $att->check_out_location_name ?? null,
-                        'photo_url'         => $att->check_in_photo_url,
-                        'check_out_photo'   => $att->check_out_photo_url,
-                        'attachment_url'    => $attachmentUrl,
-                        'notes'             => $att->check_in_notes ?: ($leaveReq?->reason ?: '-'),
-                    ];
+                    if ($includeDetails) {
+                        $detailItem = [
+                            'nama'              => $emp->name,
+                            'nid'               => (string) ($emp->nik_karyawan ?: $emp->id),
+                            'hari'              => $dateCarbon->translatedFormat('l'),
+                            'tgl_telat'         => $dateCarbon->format('d/m/Y'),
+                            'tgl_lengkap'       => $dateCarbon->translatedFormat('l, d/m/Y'),
+                            'tgl_raw'           => $dateStr,
+                            'is_late'           => $type === 'unclarified',
+                            'tolerance_time'    => $effectiveToleranceTime,
+                            'tolerance_reason'  => $specialTolerance ? $specialTolerance->reason : null,
+                            'type'              => $type,
+                            'attendance_type'   => $type,
+                            'attendance_status' => $attendanceStatus,
+                            'izin_cuti'         => $izinCuti,
+                            'full_doc_number'   => $leaveReq?->request_number ?? '',
+                            'status'            => $statusText,
+                            'status_badge'      => $statusBadge,
+                            'has_clarification' => $hasClarification,
+                            'check_in_time'     => substr($att->check_in_time, 0, 5),
+                            'check_out_time'    => $att->check_out_time ? substr($att->check_out_time, 0, 5) : '-',
+                            'check_in_location' => $att->check_in_location_name ?? null,
+                            'check_out_location'=> $att->check_out_location_name ?? null,
+                            'photo_url'         => $att->check_in_photo_url,
+                            'check_out_photo'   => $att->check_out_photo_url,
+                            'attachment_url'    => $attachmentUrl,
+                            'notes'             => $att->check_in_notes ?: ($leaveReq?->reason ?: '-'),
+                        ];
 
-                    $attendanceDetails[] = $detailItem;
-                    if ($isLate) {
-                        $lateDetails[] = $detailItem;
+                        $attendanceDetails[] = $detailItem;
+                        if ($type === 'unclarified') {
+                            $lateDetails[] = $detailItem;
+                        }
                     }
                 }
                 // KONDISI 2: TIDAK ADA ABSENSI MASUK PADA HARI KERJA INI
@@ -1114,53 +1181,61 @@ class EmployeeAttendanceController extends Controller
 
                     if ($hasClarification) {
                         $leaveCount++;
-                        $type = 'leave';
-                        $attendanceStatus = match ($leaveReq->leave_type) {
-                            'permit'  => 'Izin',
-                            'annual'  => 'Cuti Tahunan',
-                            'special' => 'Cuti Khusus',
-                            'sick'    => 'Sakit',
-                            default   => 'Izin / Cuti',
-                        };
-                        $notes = $leaveReq->reason ?: 'Izin / Cuti terdaftar';
+                        if ($includeDetails) {
+                            $type = 'leave';
+                            $attendanceStatus = match ($leaveReq->leave_type) {
+                                'permit'  => 'Izin',
+                                'annual'  => 'Cuti Tahunan',
+                                'special' => 'Cuti Khusus',
+                                'sick'    => 'Sakit',
+                                default   => 'Izin / Cuti',
+                            };
+                            $notes = $leaveReq->reason ?: 'Izin / Cuti terdaftar';
+                        }
                     } elseif ($isFuture) {
-                        $type = 'upcoming';
-                        $attendanceStatus = 'Belum Berjalan';
-                        $notes = 'Jadwal hari kerja mendatang';
+                        if ($includeDetails) {
+                            $type = 'upcoming';
+                            $attendanceStatus = 'Belum Berjalan';
+                            $notes = 'Jadwal hari kerja mendatang';
+                        }
                     } else {
                         $absentCount++;
-                        $type = 'absent';
-                        $attendanceStatus = 'Tidak Masuk / Alpa';
-                        $statusText = 'Tanpa Keterangan';
-                        $statusBadge = 'danger';
-                        $notes = 'Tidak melakukan presensi masuk (Alpha)';
+                        if ($includeDetails) {
+                            $type = 'absent';
+                            $attendanceStatus = 'Tidak Masuk / Alpa';
+                            $statusText = 'Tanpa Keterangan';
+                            $statusBadge = 'danger';
+                            $notes = 'Tidak melakukan presensi masuk (Alpha)';
+                        }
                     }
 
-                    $detailItem = [
-                        'nama'              => $emp->name,
-                        'nid'               => (string) ($emp->nik_karyawan ?: $emp->id),
-                        'hari'              => $dateCarbon->translatedFormat('l'),
-                        'tgl_telat'         => $dateCarbon->format('d/m/Y'),
-                        'tgl_lengkap'       => $dateCarbon->translatedFormat('l, d/m/Y'),
-                        'tgl_raw'           => $dateStr,
-                        'is_late'           => false,
-                        'type'              => $type,
-                        'attendance_type'   => $type,
-                        'attendance_status' => $attendanceStatus,
-                        'izin_cuti'         => $izinCuti,
-                        'full_doc_number'   => $leaveReq?->request_number ?? '',
-                        'status'            => $statusText,
-                        'status_badge'      => $statusBadge,
-                        'has_clarification' => $hasClarification,
-                        'check_in_time'     => '-',
-                        'check_out_time'    => '-',
-                        'photo_url'         => null,
-                        'check_out_photo'   => null,
-                        'attachment_url'    => $attachmentUrl,
-                        'notes'             => $notes,
-                    ];
+                    if ($includeDetails) {
+                        $detailItem = [
+                            'nama'              => $emp->name,
+                            'nid'               => (string) ($emp->nik_karyawan ?: $emp->id),
+                            'hari'              => $dateCarbon->translatedFormat('l'),
+                            'tgl_telat'         => $dateCarbon->format('d/m/Y'),
+                            'tgl_lengkap'       => $dateCarbon->translatedFormat('l, d/m/Y'),
+                            'tgl_raw'           => $dateStr,
+                            'is_late'           => false,
+                            'type'              => $type,
+                            'attendance_type'   => $type,
+                            'attendance_status' => $attendanceStatus,
+                            'izin_cuti'         => $izinCuti,
+                            'full_doc_number'   => $leaveReq?->request_number ?? '',
+                            'status'            => $statusText,
+                            'status_badge'      => $statusBadge,
+                            'has_clarification' => $hasClarification,
+                            'check_in_time'     => '-',
+                            'check_out_time'    => '-',
+                            'photo_url'         => null,
+                            'check_out_photo'   => null,
+                            'attachment_url'    => $attachmentUrl,
+                            'notes'             => $notes,
+                        ];
 
-                    $attendanceDetails[] = $detailItem;
+                        $attendanceDetails[] = $detailItem;
+                    }
                 }
             }
 
@@ -1206,7 +1281,20 @@ class EmployeeAttendanceController extends Controller
                 });
             }
 
-            $totalMasuk = $onTimeCount + $klarifikasiCount + $tidakKlarifikasiCount;
+            $totalMasuk = $onTimeCount + $tidakKlarifikasiCount;
+
+            $isShiftEmp = !empty($empTeamIds);
+            if ($isShiftEmp) {
+                $teamName = $empTeamNames->get($emp->id);
+                $jamKerjaLabel = $teamName ? "Shift: {$teamName}" : 'Shift Tim';
+                $jamKerjaTime = 'Jadwal Shift';
+            } else {
+                $jamKerjaLabel = $schedule?->name ?? 'Reguler';
+                $firstWorkDay = $schedule?->days?->where('is_work_day', true)->sortBy('day_of_week')->first();
+                $jamKerjaTime = ($firstWorkDay && !empty($firstWorkDay->start_time) && !empty($firstWorkDay->end_time))
+                    ? substr($firstWorkDay->start_time, 0, 5) . ' - ' . substr($firstWorkDay->end_time, 0, 5)
+                    : '-';
+            }
 
             $recapData[] = (object) [
                 'emp_id'                => $emp->id,
@@ -1214,12 +1302,14 @@ class EmployeeAttendanceController extends Controller
                 'nama'                  => $emp->name,
                 'nid'                   => (string) ($emp->nik_karyawan ?: $emp->id),
                 'jabatan'               => $emp->jabatan?->jabatan ?? '-',
+                'jam_kerja_label'       => $jamKerjaLabel,
+                'jam_kerja_time'        => $jamKerjaTime,
+                'is_shift'              => $isShiftEmp,
                 'company'               => $emp->company?->code ?? ($emp->project?->company?->code ?? '-'),
                 'project'               => $emp->project?->name ?? '-',
                 'jumlah_hari_kerja'     => $workingDays,
                 'total_masuk'           => $totalMasuk,
                 'jumlah_tepat_waktu'    => $onTimeCount,
-                'klarifikasi_terlambat' => $klarifikasiCount,
                 'tidak_klarifikasi'     => $tidakKlarifikasiCount,
                 'total_tidak_masuk'     => $absentCount,
                 'total_izin_cuti'       => $leaveCount,
@@ -1228,14 +1318,11 @@ class EmployeeAttendanceController extends Controller
             ];
         }
 
-        $allEmployees = EmpData::orderBy('name')->pluck('name', 'id')->toArray();
-
         return [
             'employees'    => $employees,
             'recapData'    => $recapData,
             'startDateStr' => $startDateStr,
             'endDateStr'   => $endDateStr,
-            'allEmployees' => $allEmployees,
         ];
     }
 
@@ -1265,7 +1352,8 @@ class EmployeeAttendanceController extends Controller
         $startDate = $request->input('start_date', Carbon::now()->startOfMonth()->toDateString());
         $endDate = $request->input('end_date', Carbon::now()->endOfMonth()->toDateString());
 
-        $lateAtts = Attendance::where('emp_id', $employee->id)
+        $lateAtts = Attendance::with(['shiftType', 'workSchedule.days'])
+            ->where('emp_id', $employee->id)
             ->whereBetween('date', [$startDate, $endDate])
             ->where(function ($q) {
                 $q->where('check_in_status', 'late')->orWhere('status', 'late');
@@ -1395,12 +1483,19 @@ class EmployeeAttendanceController extends Controller
      * Ambil batas waktu toleransi keterlambatan (H:i:s) berdasarkan jadwal aktual pada record presensi
      * (jika tersedia schedule_mode/shift_type_id/work_schedule_id) atau fallback ke jadwal karyawan.
      */
-    protected function getScheduleToleranceTime(EmpData $emp, Carbon $dateCarbon, ?Attendance $att = null): string
-    {
+    protected function getScheduleToleranceTime(
+        EmpData $emp,
+        Carbon $dateCarbon,
+        ?Attendance $att = null,
+        ?WorkSchedule $preloadedSchedule = null,
+        ?ShiftTeamSchedule $preloadedTeamShift = null,
+        bool $hasPreloadedTeamShift = false
+    ): string {
         $mode = $att?->schedule_mode;
 
         if ($mode === 'shift' || (!$mode && $att && !empty($att->shift_type_id))) {
-            $shiftType = $att->shiftType ?? $emp->getTeamShiftForDate($dateCarbon)?->shiftType;
+            $teamShift = $hasPreloadedTeamShift ? $preloadedTeamShift : $emp->getTeamShiftForDate($dateCarbon);
+            $shiftType = $att->shiftType ?? $teamShift?->shiftType;
             if ($shiftType) {
                 $startTime = substr($shiftType->start_time, 0, 5);
                 $tolMins   = (int) ($shiftType->late_tolerance_minutes ?? 0);
@@ -1411,7 +1506,7 @@ class EmployeeAttendanceController extends Controller
         }
 
         if ($mode !== 'regular' && !$att?->work_schedule_id) {
-            $teamShift = $emp->getTeamShiftForDate($dateCarbon);
+            $teamShift = $hasPreloadedTeamShift ? $preloadedTeamShift : $emp->getTeamShiftForDate($dateCarbon);
             if ($teamShift && !$teamShift->is_off && $teamShift->shiftType) {
                 $startTime = substr($teamShift->shiftType->start_time, 0, 5);
                 $tolMins   = (int) ($teamShift->shiftType->late_tolerance_minutes ?? 0);
@@ -1421,7 +1516,9 @@ class EmployeeAttendanceController extends Controller
             }
         }
 
-        $schedule = ($att && $att->workSchedule) ? $att->workSchedule : $emp->getWorkScheduleForDate($dateCarbon);
+        $schedule = ($att && $att->workSchedule)
+            ? $att->workSchedule
+            : ($preloadedSchedule ?? $emp->getWorkScheduleForDate($dateCarbon));
         if ($schedule) {
             $scheduleDay = $schedule->days->where('day_of_week', $dateCarbon->dayOfWeekIso)->first();
             if ($scheduleDay && !empty($scheduleDay->late_tolerance_time)) {

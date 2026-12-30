@@ -51,6 +51,7 @@ Route::middleware('auth')->group(function () {
 
         // Rekap Presensi Karyawan & Monitoring Klarifikasi Terlambat
         Route::get('employee-attendance/export', [\App\Http\Controllers\EmployeeAttendanceController::class, 'export'])->name('employee-attendance.export');
+        Route::get('employee-attendance/recap-data', [\App\Http\Controllers\EmployeeAttendanceController::class, 'recapData'])->name('employee-attendance.recap-data');
         Route::post('employee-attendance/import', [\App\Http\Controllers\EmployeeAttendanceController::class, 'import'])->name('employee-attendance.import');
         Route::get('employee-attendance', [\App\Http\Controllers\EmployeeAttendanceController::class, 'index'])->name('employee-attendance.index');
         Route::post('employee-attendance/tolerance', [\App\Http\Controllers\EmployeeAttendanceController::class, 'storeTolerance'])->name('employee-attendance.tolerance.store');
